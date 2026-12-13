@@ -608,7 +608,6 @@ async function main() {
     available?: boolean;
   }
   const userActivity = { lastAt: Date.now() };
-  let autoOnManualPlay: (() => void) | null = null;
   function noteUserActivity() {
     userActivity.lastAt = Date.now();
   }
@@ -730,7 +729,6 @@ async function main() {
     }
     if (opts?.manual) {
       noteUserActivity();
-      autoOnManualPlay?.();
     }
     if (voice.playing && voice.lineId === line.id) {
       stopVoice("manual");
@@ -1090,152 +1088,6 @@ async function main() {
     },
   });
 
-  // ---- autonomous mode (stage 3e) ----
-  type TimeBand = "morning" | "day" | "evening" | "night" | "late";
-  const BAND_LABELS: Record<TimeBand, string> = {
-    morning: "朝",
-    day: "昼",
-    evening: "夕方",
-    night: "夜",
-    late: "深夜",
-  };
-  function bandOf(d: Date): TimeBand {
-    const h = d.getHours();
-    if (h >= 5 && h < 11) return "morning";
-    if (h >= 11 && h < 17) return "day";
-    if (h >= 17 && h < 21) return "evening";
-    if (h >= 21) return "night";
-    return "late";
-  }
-  const AUTO_IDLE_MIN_MS = 50_000;
-  const AUTO_IDLE_MAX_MS = 120_000;
-  const AUTO_CALL_AFTER_MS = 5 * 60_000;
-  const autoToggleEl = document.getElementById("auto-toggle") as HTMLInputElement;
-  const autoStatusEl = document.getElementById("auto-status") as HTMLElement;
-  const auto = {
-    on: false,
-    band: bandOf(new Date()),
-    greetPending: false,
-    nextAt: Number.POSITIVE_INFINITY,
-    lastLineId: null as string | null,
-    lastLineLabel: null as string | null,
-    pendingLine: null as string | null,
-    pendingAt: 0,
-    wasPlaying: false,
-  };
-  const autoRandInterval = () =>
-    AUTO_IDLE_MIN_MS + Math.random() * (AUTO_IDLE_MAX_MS - AUTO_IDLE_MIN_MS);
-  function autoPool(pred: (l: VoiceLine) => boolean): VoiceLine[] {
-    return voiceLines.filter((l) => l.available !== false && pred(l));
-  }
-  const autoGreetingPool = (band: TimeBand) =>
-    autoPool((l) => (l.tags ?? []).includes("greeting") && (l.tags ?? []).includes(band));
-  const autoIdlePool = () => autoPool((l) => (l.tags ?? []).includes("idle"));
-  const autoCallPool = () => autoPool((l) => (l.tags ?? []).includes("call"));
-  function autoPick(pool: VoiceLine[]): VoiceLine | null {
-    if (pool.length === 0) return null;
-    const fresh = pool.filter((l) => l.id !== auto.lastLineId);
-    const from = fresh.length > 0 ? fresh : pool;
-    return from[Math.floor(Math.random() * from.length)];
-  }
-  function autoFire(line: VoiceLine): boolean {
-    auto.pendingLine = line.id;
-    auto.pendingAt = Date.now();
-    auto.lastLineId = line.id;
-    auto.lastLineLabel = line.label;
-    auto.nextAt = Date.now() + autoRandInterval();
-    void playLine(line);
-    return true;
-  }
-  function autoSpeak(): string | null {
-    if (voice.playing || auto.pendingLine !== null) return null;
-    const away = Date.now() - userActivity.lastAt >= AUTO_CALL_AFTER_MS;
-    let line: VoiceLine | null = null;
-    if (away) line = autoPick(autoCallPool());
-    if (line === null) line = autoPick(autoIdlePool());
-    if (line === null) return null;
-    return autoFire(line) ? line.id : null;
-  }
-  function autoSpeakGreeting(): string | null {
-    if (voice.playing || auto.pendingLine !== null) return null;
-    const line = autoPick(autoGreetingPool(auto.band));
-    if (line === null) return null;
-    return autoFire(line) ? line.id : null;
-  }
-  function renderAutoStatus() {
-    if (!auto.on) {
-      autoStatusEl.textContent = "自律モード: オフ";
-      return;
-    }
-    const parts = [`自律モード: オン（時刻帯: ${BAND_LABELS[auto.band]}）`];
-    const anyCandidates =
-      autoGreetingPool(auto.band).length +
-        autoIdlePool().length +
-        autoCallPool().length >
-      0;
-    if (!anyCandidates) {
-      parts.push("候補なし（生成済みのセリフがありません）");
-    } else if (auto.greetPending) {
-      parts.push("挨拶を再生待ち");
-    } else if (voice.playing || auto.pendingLine !== null) {
-      parts.push("発話中");
-    } else if (Number.isFinite(auto.nextAt)) {
-      parts.push(
-        `次の独り言まで約 ${Math.max(0, Math.ceil((auto.nextAt - Date.now()) / 1000))} 秒`,
-      );
-    }
-    if (auto.lastLineLabel !== null) parts.push(`最後の発話: ${auto.lastLineLabel}`);
-    autoStatusEl.textContent = parts.join("／");
-  }
-  function autoSetOn(on: boolean) {
-    auto.on = on;
-    autoToggleEl.checked = on;
-    if (on) {
-      auto.band = bandOf(new Date());
-      auto.greetPending = true;
-      auto.nextAt = Date.now() + autoRandInterval();
-    } else {
-      auto.greetPending = false;
-      auto.nextAt = Number.POSITIVE_INFINITY;
-    }
-    renderAutoStatus();
-  }
-  autoToggleEl.addEventListener("change", () => autoSetOn(autoToggleEl.checked));
-  autoOnManualPlay = () => {
-    if (auto.on) auto.nextAt = Date.now() + autoRandInterval();
-  };
-  const controlsEl = document.getElementById("controls") as HTMLElement;
-  controlsEl.addEventListener("pointerdown", noteUserActivity);
-  controlsEl.addEventListener("input", noteUserActivity);
-  canvas.addEventListener("pointerdown", noteUserActivity);
-  setInterval(() => {
-    if (!auto.on) return;
-    const now = Date.now();
-    if (auto.pendingLine !== null) {
-      if (voice.playing && voice.lineId === auto.pendingLine) auto.pendingLine = null;
-      else if (now - auto.pendingAt > 5000) auto.pendingLine = null;
-    }
-    if (auto.wasPlaying && !voice.playing) {
-      auto.nextAt = now + autoRandInterval();
-    }
-    auto.wasPlaying = voice.playing;
-    const band = bandOf(new Date());
-    if (band !== auto.band) {
-      auto.band = band;
-      auto.greetPending = true;
-    }
-    if (!voice.playing && auto.pendingLine === null && !document.hidden) {
-      if (auto.greetPending) {
-        if (autoSpeakGreeting() !== null) auto.greetPending = false;
-        else if (autoGreetingPool(auto.band).length === 0) auto.greetPending = false;
-      } else if (now >= auto.nextAt) {
-        if (autoSpeak() === null) auto.nextAt = now + autoRandInterval();
-      }
-    }
-    renderAutoStatus();
-  }, 500);
-  renderAutoStatus();
-
   // ---- parameter overrides ----
   const active = new Map<string, number>();
   const overridesEl = document.getElementById("overrides") as HTMLElement;
@@ -1343,39 +1195,6 @@ async function main() {
         voiceCtx && voice.startedAtCtx !== null
           ? voiceCtx.currentTime - voice.startedAtCtx
           : null,
-    }),
-  };
-  w.__ikiAutoTest = {
-    setOn: (on: boolean) => autoSetOn(on),
-    fire: () => {
-      if (!auto.on) return null;
-      if (auto.greetPending) {
-        const id = autoSpeakGreeting();
-        if (id !== null) auto.greetPending = false;
-        return id;
-      }
-      return autoSpeak();
-    },
-    setActivityAgoSec: (sec: number) => {
-      userActivity.lastAt = Date.now() - sec * 1000;
-    },
-    state: () => ({
-      on: auto.on,
-      band: auto.band,
-      greetPending: auto.greetPending,
-      nextInSec: Number.isFinite(auto.nextAt)
-        ? Math.max(0, (auto.nextAt - Date.now()) / 1000)
-        : null,
-      lastLineId: auto.lastLineId,
-      activityAgoSec: (Date.now() - userActivity.lastAt) / 1000,
-      candidates: {
-        greeting: autoGreetingPool(auto.band).map((l) => l.id),
-        idle: autoIdlePool().map((l) => l.id),
-        call: autoCallPool().map((l) => l.id),
-      },
-      unavailable: voiceLines
-        .filter((l) => l.available === false)
-        .map((l) => l.id),
     }),
   };
   const pose = url.get("pose");
