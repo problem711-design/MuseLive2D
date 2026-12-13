@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Muse アバター ビューア</title>
+    <link rel="stylesheet" href="/src/style.css" />
+    <style>
+      /* パネルのはみ出し対策（style.css 側の同名指定より後に効くよう、ここにも保持） */
+      .panel {
+        max-height: calc(100vh - 32px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(94, 234, 212, 0.55) transparent;
+      }
+      .panel::-webkit-scrollbar { width: 8px; }
+      .panel::-webkit-scrollbar-thumb {
+        background: rgba(94, 234, 212, 0.55);
+        border-radius: 4px;
+      }
+      .panel::-webkit-scrollbar-track { background: transparent; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="stage"></canvas>
+
+      <aside id="controls" class="panel">
+        <h1>アバター ビューア</h1>
+        <p class="sub">第3段階＋腕分離＋自律モード＋Bridge連携</p>
+
+        <label class="row check">
+          <input type="checkbox" id="follow" checked />
+          <span>ポインタに視線・顔が追従</span>
+        </label>
+        <label class="row check">
+          <input type="checkbox" id="idle" checked />
+          <span>待機モーション（瞬き・呼吸・揺れ）</span>
+        </label>
+        <div class="row">
+          <span>背景</span>
+          <button id="bg-toggle" type="button">暗 / 明 切替</button>
+        </div>
+
+        <h2>表情</h2>
+        <div id="expressions" class="btn-grid"></div>
+
+        <h2>モーション</h2>
+        <div id="motions" class="btn-grid"></div>
+
+        <h2>手の形（左手）</h2>
+        <div id="hand-l" class="btn-grid"></div>
+
+        <h2>手の形（右手）</h2>
+        <div id="hand-r" class="btn-grid"></div>
+
+        <h2>腕ポーズ</h2>
+        <div id="poses" class="btn-grid"></div>
+
+        <h2>音声反応</h2>
+        <div class="row">
+          <span>システム音声に反応</span>
+          <button id="audio-toggle" type="button">音声反応を開始</button>
+        </div>
+        <p id="audio-status" class="status">音声反応: オフ</p>
+
+        <h2>セリフ</h2>
+        <div id="voice-lines" class="btn-grid"></div>
+        <div class="row">
+          <span>セリフ一覧（lines.json）</span>
+          <button id="voice-reload" type="button">再読み込み</button>
+        </div>
+        <p id="voice-status" class="status">セリフ: 読み込み中…</p>
+
+        <h2>自律モード</h2>
+        <label class="row check">
+          <input type="checkbox" id="auto-toggle" />
+          <span>自律モード（勝手にしゃべる）</span>
+        </label>
+        <p id="auto-status" class="status">自律モード: オフ</p>
+
+        <h2>外部キュー（cue）</h2>
+        <p id="cue-status" class="status">cue: 待機中</p>
+
+        <h2>パラメータ上書き（最終段）</h2>
+        <div id="overrides"></div>
+        <button id="override-reset" type="button">上書きを全解除</button>
+
+        <p id="status" class="status">読み込み中…</p>
+      </aside>
+
+      <aside id="params" class="panel">
+        <h2>ライブ値</h2>
+        <dl id="param-list"></dl>
+      </aside>
+
+      <p id="hint">ポインタを動かすと視線と顔がついてきます</p>
+
+      <div id="hud-top">
+        <button id="audio-unlock-btn" class="badge badge-warn hidden" type="button" title="ブラウザの自動再生制限を解除してPC音声を有効化します">🔇 クリックして音声を有効化</button>
+        <span id="bridge-badge" class="badge">接続確認中</span>
+        <button id="hud-shutdown-btn" type="button" class="btn-danger-icon" title="ブリッジおよび全タスクを完全終了">⏻</button>
+        <button id="panel-toggle" type="button" title="詳細設定パネルを開閉">⚙</button>
+      </div>
+
+      <div id="speech-bubble" class="hidden" title="クリックで会話ログを開く">
+        <div id="bubble-text"></div>
+      </div>
+
+      <div id="chat-log" class="hidden">
+        <div class="log-head">
+          <span>会話ログ</span>
+          <button id="chat-log-close" type="button">×</button>
+        </div>
+        <div id="chat-log-list"></div>
+      </div>
+
+      <div id="chat-bar">
+        <div class="chat-meta-row">
+          <select id="chat-channel" title="送信先チャット"></select>
+          <select id="chat-voice" title="ボイス切替"></select>
+          <select id="chat-route" title="音声出力先">
+            <option value="auto">自動</option>
+            <option value="pc">PC</option>
+            <option value="phone">スマホ</option>
+            <option value="mute">ミュート</option>
+          </select>
+          <button id="chat-stop" type="button" title="発話を停止">停止</button>
+          <button id="chat-shutdown" type="button" class="btn-danger" title="ブリッジおよび全タスクを完全終了">全終了</button>
+        </div>
+        <div id="quick-prompts"></div>
+        <div class="chat-input-row">
+          <textarea id="chat-input" rows="1" placeholder="Museに話しかける (Enter送信)"></textarea>
+          <button id="chat-mic" type="button">🎤</button>
+          <button id="chat-send" type="button">送信</button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

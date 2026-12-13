@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Production build
+dist/
+
+# Python virtual environment & caches
+bridge/.venv/
+bridge/__pycache__/
+*.pyc
+*.pyo
+
+# Logs & temp files
+bridge/logs/
+bridge/tmp_wav/
+*.log
+
+# Secrets & Local Configs (tokens)
+bridge/secrets.json
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
