@@ -1,10 +1,10 @@
 @echo off
+rem Download latest ZIP from GitHub and overwrite this folder.
+rem Kept as-is: bridge\config.json, bridge\secrets.json, node_modules, dist.
+rem This batch file itself is not overwritten while running.
 setlocal
 cd /d "%~dp0"
 
-rem GitHubリポジトリの最新ZIPを取得して、このフォルダへ上書き更新する。
-rem 保持されるもの: bridge\config.json / bridge\secrets.json / node_modules / dist
-rem 注意: 実行中のこのバッチ自身は上書きしない（更新後に手動で差し替え可）
 
 set "ZIP_URL=https://github.com/problem711-design/MuseLive2D/archive/refs/heads/main.zip"
 set "TMP_DIR=%TEMP%\muselive2d-update"
