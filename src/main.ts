@@ -612,8 +612,8 @@ async function main() {
   function noteUserActivity() {
     userActivity.lastAt = Date.now();
   }
-  const voiceStatusEl = document.getElementById("voice-status") as HTMLElement;
-  const voiceLinesEl = document.getElementById("voice-lines") as HTMLElement;
+  const voiceStatusEl = document.getElementById("voice-status") as HTMLElement | null;
+  const voiceLinesEl = document.getElementById("voice-lines") as HTMLElement | null;
   let voiceLines: VoiceLine[] = [];
   const voiceButtons = new Map<string, HTMLButtonElement>();
   const voice = {
@@ -637,6 +637,7 @@ async function main() {
   let voiceCtx: AudioContext | null = null;
   let voicePlaySeq = 0;
   function setVoiceStatus(text: string, error = false) {
+    if (!voiceStatusEl) return;
     voiceStatusEl.textContent = text;
     voiceStatusEl.classList.toggle("error", error);
   }
@@ -646,6 +647,7 @@ async function main() {
     }
   }
   function rebuildVoiceButtons() {
+    if (!voiceLinesEl) return;
     voiceLinesEl.replaceChildren();
     voiceButtons.clear();
     for (const line of voiceLines) {
@@ -1071,12 +1073,19 @@ async function main() {
     });
   }
 
+  let thinkingPrevPose: PoseId | null | undefined = undefined;
   initBridgeUI({
     onSpeak: (item, hasMore) => playBridgeSpeak(item, hasMore),
     onStop: () => stopVoice("manual"),
     onStatusChange: (st) => {
       if (st === "thinking") {
-        motion.playMotion("Tilt", 0);
+        // 考え中は腕組み＋うつむき。元のポーズは終了時に戻す。
+        if (thinkingPrevPose === undefined) thinkingPrevPose = handPose.pose;
+        setPose("crossed");
+        motion.playMotion("Droop", 0);
+      } else if (thinkingPrevPose !== undefined) {
+        if (handPose.pose === "crossed") setPose(thinkingPrevPose);
+        thinkingPrevPose = undefined;
       }
     },
   });
