@@ -84,6 +84,12 @@ class MuseClient:
             await self.start_keepalive()
             # 本文をコマンドライン引数で渡すとWindowsの約32k文字制限で
             # 長文が届かない。stdin経由で渡し、WSL側で引数化する。
+            # wsl.exe経由ではbash -cの位置パラメータがずれるため、
+            # wait秒とsession-idは検証済みの値を直接埋め込む。
+            wait_sec = max(1, min(600, int(self.cfg.muse_wait_sec)))
+            session_uuid = ch.session_uuid.strip()
+            if not all(c in "0123456789abcdefABCDEF-" for c in session_uuid):
+                return ch, MuseReply(ok=False, timed_out=False, text="", error="session_uuidの形式が不正です")
             proc = await asyncio.create_subprocess_exec(
                 "wsl.exe",
                 "-d",
@@ -91,10 +97,7 @@ class MuseClient:
                 "--",
                 "bash",
                 "-c",
-                'exec musegadget send-user-msg --wait "$1" --session-id "$2" "$(cat)"',
-                "musegadget-send",
-                str(self.cfg.muse_wait_sec),
-                ch.session_uuid,
+                f'exec musegadget send-user-msg --wait {wait_sec} --session-id {session_uuid} "$(cat)"',
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
