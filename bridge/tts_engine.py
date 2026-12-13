@@ -130,9 +130,9 @@ class MioTTSEngine:
 
     async def force_kill_all(self) -> None:
         self._closed = True
+        # 自分が起動したプロセスだけを止める。ポート占有プロセスの
+        # 無差別killは無関係なアプリを巻き込むため行わない。
         await self.unload()
-        for pid in _find_listening_pids((self.cfg.llama_port, self.cfg.miotts_port)):
-            _kill_pid_tree(pid)
 
     async def check_idle_unload(self) -> None:
         if self.cfg.tts_idle_unload_sec <= 0:

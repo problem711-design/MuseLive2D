@@ -73,20 +73,29 @@ class MuseClient:
 
     async def send_message(self, user_text: str, channel_id: str | None = None) -> tuple[ChannelConfig, MuseReply]:
         ch = self.get_channel(channel_id)
+        if len(user_text.encode("utf-8")) > 120_000:
+            return ch, MuseReply(
+                ok=False,
+                timed_out=False,
+                text="",
+                error="本文が長すぎます（日本語で約4万文字まで）",
+            )
         async with self._lock_for(ch.session_uuid):
             await self.start_keepalive()
+            # 本文をコマンドライン引数で渡すとWindowsの約32k文字制限で
+            # 長文が届かない。stdin経由で渡し、WSL側で引数化する。
             proc = await asyncio.create_subprocess_exec(
                 "wsl.exe",
                 "-d",
                 self.cfg.wsl_distro,
                 "--",
-                "musegadget",
-                "send-user-msg",
-                "--wait",
+                "bash",
+                "-c",
+                'exec musegadget send-user-msg --wait "$1" --session-id "$2" "$(cat)"',
+                "musegadget-send",
                 str(self.cfg.muse_wait_sec),
-                "--session-id",
                 ch.session_uuid,
-                user_text,
+                stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 creationflags=CREATE_NO_WINDOW,
@@ -95,7 +104,7 @@ class MuseClient:
             try:
                 try:
                     stdout_b, stderr_b = await asyncio.wait_for(
-                        proc.communicate(),
+                        proc.communicate(user_text.encode("utf-8")),
                         timeout=self.cfg.muse_wait_sec + 15,
                     )
                 except asyncio.TimeoutError:

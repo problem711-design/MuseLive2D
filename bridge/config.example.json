@@ -1,0 +1,41 @@
+{
+  "local_port": 8765,
+  "muse_port": 8766,
+  "phone_port": 8767,
+  "tailscale_ip": "auto",
+  "phone_lan_ip": "",
+  "allow_phone_talk": true,
+  "allowed_muse_ips": [],
+  "wsl_distro": "Ubuntu-24.04",
+  "default_channel": "voice",
+  "channels": [
+    {
+      "id": "voice",
+      "label": "音声会話（専用）",
+      "session_uuid": "<your-voice-chat-uuid>",
+      "tts_mode": "full"
+    }
+  ],
+  "muse_wait_sec": 120,
+  "tts_dir": "C:\\muse_tts\\MioTTS-Inference",
+  "llama_port": 8000,
+  "miotts_port": 8001,
+  "default_voice_preset": "muse",
+  "voice_presets": [
+    {
+      "id": "muse",
+      "label": "女性ボイス (Muse)"
+    },
+    {
+      "id": "muse-male",
+      "label": "男性ボイス (Muse)"
+    }
+  ],
+  "tts_threads": 4,
+  "tts_idle_unload_sec": 600,
+  "auto_start_tts": true,
+  "wav_ttl_sec": 300,
+  "speak_event_ttl_sec": 60,
+  "client_heartbeat_timeout_sec": 35,
+  "playback_speed": 1.08
+}

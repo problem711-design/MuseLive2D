@@ -1,3 +1,14 @@
+# Muse Live2D アバター + 音声ブリッジ
+
+現在はビューア（表情・モーション・手/ポーズ差分・口パク）と音声ブリッジ
+（`bridge/`、FastAPI 3ポート構成）＋スマホアプリ
+（MuseVoiceBridge）で、Museと音声会話できる段階です。
+起動は `start-live2d.bat`（毎回ビルドしてからブリッジ起動）。
+設定は `bridge/config.json`（雛形: `bridge/config.example.json`）、
+トークンは初回起動時に `bridge/secrets.json` へ自動生成されます。
+前提環境: Node.js / uv / WSL2（musegadget）/ MioTTS / Tailscale。
+
+---
 # Live2D風アバター ビューア（第1段階）
 
 検証済みの12レイヤーPNGを Iki（@ikijs/engine 0.14.0 / @ikijs/format 0.14.0）で自動リグした

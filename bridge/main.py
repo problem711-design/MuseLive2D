@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import ipaddress
 import json
 import os
@@ -80,14 +81,18 @@ class Broker:
         self.housekeep_task: asyncio.Task[None] | None = None
 
     async def broadcast(self, event: str, data: dict[str, Any]) -> None:
-        dead: list[asyncio.Queue[tuple[str, dict[str, Any]]]] = []
         for q in list(self.subscribers.keys()):
             try:
                 q.put_nowait((event, data))
             except asyncio.QueueFull:
-                dead.append(q)
-        for q in dead:
-            self.subscribers.pop(q, None)
+                # 購読者をここで除去するとpresenceのカウントとずれるため、
+                # 除去はせず最古のイベントを捨てて最新を入れる。切断処理は
+                # ストリーム側のfinallyに一本化する。
+                try:
+                    q.get_nowait()
+                    q.put_nowait((event, data))
+                except (asyncio.QueueEmpty, asyncio.QueueFull):
+                    pass
 
     def seen_turn(self, turn_id: str | None) -> bool:
         if not turn_id:
@@ -151,6 +156,7 @@ class Broker:
                             "pose": chunk.pose,
                             "target": "none",
                             "expires_at": time.time() + cfg.speak_event_ttl_sec,
+                            "playback_speed": cfg.playback_speed,
                         },
                     )
                     continue
@@ -178,6 +184,7 @@ class Broker:
                         "pose": chunk.pose,
                         "target": target,
                         "expires_at": time.time() + cfg.speak_event_ttl_sec,
+                        "playback_speed": cfg.playback_speed,
                     },
                 )
             except Exception as e:
@@ -236,15 +243,21 @@ def _bearer_token(authorization: str | None, query_token: str | None = None) -> 
     return query_token
 
 
+def _token_ok(given: str | None, expected: str) -> bool:
+    if not given or not expected:
+        return False
+    return hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8"))
+
+
 def _require_local_auth(request: Request, authorization: str | None, query_token: str | None = None) -> None:
     if not _is_localhost(_client_ip(request)):
         raise HTTPException(status_code=403, detail="Localhost only")
-    if _bearer_token(authorization, query_token) != sec.local_token:
+    if not _token_ok(_bearer_token(authorization, query_token), sec.local_token):
         raise HTTPException(status_code=401, detail="Invalid local token")
 
 
 def _require_phone_auth(request: Request, authorization: str | None, query_token: str | None = None) -> None:
-    if _bearer_token(authorization, query_token) != sec.phone_token:
+    if not _token_ok(_bearer_token(authorization, query_token), sec.phone_token):
         raise HTTPException(status_code=401, detail="Invalid phone token")
 
 
@@ -255,7 +268,7 @@ def _require_muse_auth(request: Request, authorization: str | None) -> None:
             raise HTTPException(status_code=403, detail="Tailscale IP only")
         if cfg.allowed_muse_ips and ip_str not in cfg.allowed_muse_ips:
             raise HTTPException(status_code=403, detail="IP not in allowed_muse_ips")
-    if _bearer_token(authorization) != sec.muse_token:
+    if not _token_ok(_bearer_token(authorization), sec.muse_token):
         raise HTTPException(status_code=401, detail="Invalid muse token")
 
 
@@ -378,6 +391,11 @@ async def local_health(request: Request):
 async def local_auth(request: Request):
     if not _is_localhost(_client_ip(request)):
         raise HTTPException(status_code=403, detail="Localhost only")
+    # DNSリバインディング対策: Hostがlocalhost系でなければトークンを渡さない
+    raw_host = (request.headers.get("host") or "").strip().lower()
+    host = raw_host[1:].split("]", 1)[0] if raw_host.startswith("[") else raw_host.rsplit(":", 1)[0]
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        raise HTTPException(status_code=403, detail="Invalid Host")
     return {"token": sec.local_token}
 
 
@@ -631,8 +649,7 @@ async def serve_all() -> None:
     print(f"[Bridge] PC Local  (8765): http://127.0.0.1:{cfg.local_port}/")
     print(f"[Bridge] Phone API (8767): http://127.0.0.1:{cfg.phone_port}/ (Tailscale Funnel対象)")
     print(f"[Bridge] Muse VM   (8766): http://127.0.0.1:{cfg.muse_port}/api/speak (Tailscale Serve 8443向け)")
-    print(f"[Bridge] muse_token      : {sec.muse_token}")
-    print(f"[Bridge] phone_token     : {sec.phone_token}")
+    print("[Bridge] tokens: bridge/secrets.json を参照（ログには出さない）")
 
     servers = [
         MultiServer(uvicorn.Config(local_app, host="127.0.0.1", port=cfg.local_port, log_level="info")),

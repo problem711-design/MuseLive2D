@@ -632,6 +632,7 @@ async function main() {
       pose: PoseId | null;
     } | null,
     startedAtCtx: null as number | null,
+    finishPending: null as (() => void) | null,
   };
   let voiceCtx: AudioContext | null = null;
   let voicePlaySeq = 0;
@@ -814,6 +815,8 @@ async function main() {
     }
   }
   function stopVoice(reason: "ended" | "manual") {
+    const finishPending = voice.finishPending;
+    voice.finishPending = null;
     const src = voice.source;
     const label =
       voice.lineId !== null
@@ -872,6 +875,8 @@ async function main() {
           : `セリフ: 「${label}」を停止しました`,
       );
     }
+    // 割り込み停止時もドレイン側Promiseを即解決させる
+    finishPending?.();
   }
   function analyseVoice(dtMs: number) {
     if (!voice.analyser || !voice.timeData) return;
@@ -1002,6 +1007,14 @@ async function main() {
           }
           const src = ctx.createBufferSource();
           src.buffer = buf;
+          const playbackSpeed =
+            typeof item.playback_speed === "number" &&
+            Number.isFinite(item.playback_speed) &&
+            item.playback_speed >= 0.5 &&
+            item.playback_speed <= 2.0
+              ? item.playback_speed
+              : 1;
+          src.playbackRate.value = playbackSpeed;
           const an = ctx.createAnalyser();
           an.fftSize = 2048;
           an.smoothingTimeConstant = 0.35;
@@ -1023,6 +1036,7 @@ async function main() {
           const finish = () => {
             if (settled) return;
             settled = true;
+            if (voice.finishPending === finish) voice.finishPending = null;
             if (safetyTimer !== null) window.clearTimeout(safetyTimer);
             if (voice.source === src) {
               if (hasMore()) {
@@ -1042,9 +1056,10 @@ async function main() {
             resolve();
           };
           src.onended = finish;
+          voice.finishPending = finish;
           safetyTimer = window.setTimeout(
             finish,
-            Math.max(2000, Math.ceil((buf.duration + 1.5) * 1000)),
+            Math.max(2000, Math.ceil((buf.duration / playbackSpeed + 1.5) * 1000)),
           );
           voice.startedAtCtx = ctx.currentTime;
           src.start();

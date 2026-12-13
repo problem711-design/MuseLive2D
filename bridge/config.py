@@ -62,6 +62,8 @@ class BridgeConfig:
     wav_ttl_sec: int = 300
     speak_event_ttl_sec: int = 60
     client_heartbeat_timeout_sec: int = 35
+    # MioTTSは間延びしやすいため再生側で少し速める（1.0で等速）
+    playback_speed: float = 1.08
 
 
 @dataclass

@@ -12,8 +12,16 @@ AudioTarget = Literal["pc", "phone", "none"]
 class ClientPresence:
     sse_count: int = 0
     last_heartbeat_at: float = 0.0
+    # スマホはFunnel経由でSSE切断が伝わらないことがあるため、
+    # SSE接続中でもheartbeatの鮮度を必須にする。PCはheartbeatを
+    # 送らないのでSSE接続のみで判定する。
+    require_heartbeat: bool = False
 
     def is_online(self, now: float, timeout_sec: int) -> bool:
+        if self.require_heartbeat:
+            if self.sse_count <= 0 or self.last_heartbeat_at <= 0:
+                return False
+            return (now - self.last_heartbeat_at) <= timeout_sec
         if self.sse_count > 0:
             return True
         if self.last_heartbeat_at <= 0:
@@ -27,7 +35,7 @@ class AudioRouter:
         self.override_mode: RouteMode = "auto"
         self.clients: dict[str, ClientPresence] = {
             "pc": ClientPresence(),
-            "phone": ClientPresence(),
+            "phone": ClientPresence(require_heartbeat=True),
         }
 
     def on_sse_connect(self, client: str) -> None:
@@ -39,9 +47,9 @@ class AudioRouter:
         if client in self.clients:
             presence = self.clients[client]
             presence.sse_count = max(0, presence.sse_count - 1)
-            if presence.sse_count == 0:
-                # 明示切断・アプリ終了時は即座にオフライン扱いへ戻す
-                presence.last_heartbeat_at = 0.0
+            # heartbeat時刻はリセットしない。require_heartbeatのクライアントは
+            # sse_count==0で即オフラインになり、遅れて届いた古い接続の切断通知で
+            # 新しい接続までオフライン化する事故を避ける。
 
     def on_heartbeat(self, client: str) -> None:
         if client in self.clients:

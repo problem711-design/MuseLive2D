@@ -10,6 +10,7 @@ export interface SpeakEventData {
   pose?: string | null;
   target: "pc" | "phone" | "none";
   expires_at?: number;
+  playback_speed?: number;
 }
 
 export interface BridgeCallbacks {
@@ -97,7 +98,8 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
   let bubbleHideTimer: number | null = null;
   let sending = false;
 
-  const MAX_SPEAK_QUEUE = 12;
+  // 滞留した古い発話を一斉再生しないよう、待ちは最新3件まで
+  const MAX_SPEAK_QUEUE = 3;
   const speakQueue: SpeakEventData[] = [];
   let drainingQueue = false;
   let queueEpoch = 0;
@@ -344,10 +346,12 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
         const err = await r.text();
         appendLog("system", `送信エラー (${r.status}): ${err}`);
         showBubble("送信に失敗しました", 4000);
+        if (!inputEl.value) inputEl.value = text;
       }
     } catch (e) {
       appendLog("system", `通信エラー: ${e instanceof Error ? e.message : String(e)}`);
       showBubble("ブリッジへ接続できません", 4000);
+      if (!inputEl.value) inputEl.value = text;
     } finally {
       sending = false;
       sendBtn.disabled = false;
@@ -454,6 +458,13 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
       const item = JSON.parse((ev as MessageEvent).data) as SpeakEventData;
       const nowSec = Date.now() / 1000;
       if (item.expires_at !== undefined && nowSec > item.expires_at) {
+        return;
+      }
+      if (item.target !== "pc") {
+        // スマホ宛て・ミュート宛てはPCの再生キューに積まず吹き出しのみ。
+        // 積むと無音で実時間分キューを占有し、解除時に一斉再生になる。
+        showBubble(item.text, 8000);
+        updateBadge();
         return;
       }
       while (speakQueue.length >= MAX_SPEAK_QUEUE) {

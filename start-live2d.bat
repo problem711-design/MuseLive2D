@@ -7,10 +7,8 @@ if not exist "node_modules" (
   call npm install
 )
 
-if not exist "dist\index.html" (
-  echo [Live2D] Building production dist...
-  call npm run build
-)
+echo [Live2D] Building production dist...
+call npm run build
 
 powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8765/api/health' -TimeoutSec 1; exit 0 } catch { exit 1 }"
 if errorlevel 1 (
