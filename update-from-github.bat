@@ -1,0 +1,50 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+
+rem GitHubリポジトリの最新ZIPを取得して、このフォルダへ上書き更新する。
+rem 保持されるもの: bridge\config.json / bridge\secrets.json / node_modules / dist
+rem 注意: 実行中のこのバッチ自身は上書きしない（更新後に手動で差し替え可）
+
+set "ZIP_URL=https://github.com/problem711-design/MuseLive2D/archive/refs/heads/main.zip"
+set "TMP_DIR=%TEMP%\muselive2d-update"
+set "ZIP_FILE=%TMP_DIR%\main.zip"
+
+echo [Update] Downloading latest from GitHub...
+if exist "%TMP_DIR%" rmdir /s /q "%TMP_DIR%"
+mkdir "%TMP_DIR%"
+powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri $env:ZIP_URL -OutFile $env:ZIP_FILE"
+if errorlevel 1 (
+  echo [Update] Download failed. Check your internet connection.
+  pause
+  exit /b 1
+)
+
+echo [Update] Extracting...
+powershell -NoProfile -Command "Expand-Archive -Path $env:ZIP_FILE -DestinationPath $env:TMP_DIR -Force"
+if errorlevel 1 (
+  echo [Update] Extract failed.
+  pause
+  exit /b 1
+)
+
+set "SRC_DIR=%TMP_DIR%\MuseLive2D-main"
+if not exist "%SRC_DIR%\bridge\main.py" (
+  echo [Update] Unexpected ZIP layout. Aborting.
+  pause
+  exit /b 1
+)
+
+echo [Update] Copying files (config/secrets are kept)...
+robocopy "%SRC_DIR%" "%~dp0." /E /R:2 /W:1 /XF "%SRC_DIR%\bridge\config.json" "%SRC_DIR%\bridge\secrets.json" "%~nx0" /XD node_modules dist /NFL /NDL /NJH /NJS /NP /LOG:"%TMP_DIR%\robocopy.log" >nul
+if %errorlevel% GEQ 8 (
+  echo [Update] Copy failed. Is the bridge still running and locking files?
+  type "%TMP_DIR%\robocopy.log"
+  pause
+  exit /b 1
+)
+
+rmdir /s /q "%TMP_DIR%"
+echo [Update] Done. Restart the bridge with start-live2d.bat.
+pause
+endlocal
