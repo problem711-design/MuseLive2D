@@ -143,6 +143,21 @@ class AvatarDeclarationTest(unittest.TestCase):
             self.assertIn(decl.get("kind"), (None, "cubism"))
             if decl.get("kind") == "cubism":
                 self.assertIsInstance(decl.get("model"), str)
+            view = decl.get("view")
+            if view is not None:
+                self.assertEqual(set(view), set(spec["view_keys"]),
+                                 f"{avatar_id}: view のキーが契約と違う")
+                for key in spec["view_keys"]:
+                    self.assertIsInstance(view[key], (int, float))
+                    self.assertNotIsInstance(view[key], bool)
+                    self.assertGreater(view[key], 0)
+                # 中心はキャンバス内、大きさはキャンバス比1以下。
+                # 絵柄自体はキャンバス外へはみ出してよい（ずんだもんの
+                # 足先等）ため、範囲がキャンバス内に収まることは要求しない
+                self.assertLessEqual(view["centerX"], 1)
+                self.assertLessEqual(view["centerY"], 1)
+                self.assertLessEqual(view["width"], 1)
+                self.assertLessEqual(view["height"], 1)
             for motion_id, motion in decl["motions"].items():
                 self.assertIsInstance(motion.get("label"), str,
                                       f"{avatar_id}/{motion_id}: label が無い")

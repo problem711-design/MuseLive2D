@@ -3,7 +3,11 @@
 // 再生方式: 土台（腕消し立ち絵）は常時不透明で固定し、フレーム遷移は
 // 次フレームを不透明で下に置いて前フレームだけフェードアウトさせる
 // （両方向クロスフェードだと裏の髪が透けてチラつくため）。
-import { createCubismAvatar, type CubismAvatar } from "./cubismAvatar";
+import {
+  createCubismAvatar,
+  type CubismAvatar,
+  type CubismView,
+} from "./cubismAvatar";
 
 interface MotionFrame {
   file: string;
@@ -56,6 +60,10 @@ interface AvatarDecl {
   expressions?: Record<string, ExpressionDecl>;
   /** 表情解除時に戻す expressions のキー（省略時は表情リセット） */
   neutralExpression?: string;
+  /** kind="cubism" 用: モデルキャンバス内で絵柄が占める範囲（割合）。
+   * 余白が大きく絵柄が偏るモデル（ずんだもん）で配置を合わせる。
+   * 省略時はキャンバス全体を基準にする */
+  view?: CubismView;
 }
 interface AvatarIndex {
   avatars: { id: string; label: string; motions: string[] }[];
@@ -415,11 +423,28 @@ export async function initAvatarMotions(
           const name = typeof expr === "string" ? expr : expr?.name;
           if (typeof name === "string" && name) expressions[id] = name;
         }
+        const v = loaded.view;
+        const view =
+          v &&
+          [v.centerX, v.centerY, v.width, v.height].every(
+            (n) => typeof n === "number" && Number.isFinite(n),
+          ) &&
+          v.centerX >= 0 &&
+          v.centerX <= 1 &&
+          v.centerY >= 0 &&
+          v.centerY <= 1 &&
+          v.width > 0 &&
+          v.width <= 1 &&
+          v.height > 0 &&
+          v.height <= 1
+            ? v
+            : null;
         await ctl.show(
           `${baseUrl}avatars/${loaded.id}/${loaded.model}`,
           typeof idleIdx === "number" ? idleIdx : null,
           expressions,
           loaded.neutralExpression ?? null,
+          view,
         );
       } catch (e) {
         onStatus?.(

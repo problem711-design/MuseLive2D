@@ -123,6 +123,17 @@ const TAG_MOTIONS: Record<
   Flinch: { ms: 450, apply: (t) => ({ ParamAngleY: Math.sin(t * Math.PI) * 8 }) },
 };
 
+/** モデルキャンバス内でキャラクターが占める範囲（キャンバス寸法に対する割合）。
+ * ずんだもんのようにキャンバス上部に大きな余白があり絵柄が下寄りの
+ * モデルで、絵柄の中心と大きさに合わせて配置するために宣言する。
+ * 省略時はキャンバス全体（中心0.5,0.5・幅高さ1）として扱う（ハル等）。 */
+export interface CubismView {
+  centerX: number;
+  centerY: number;
+  width: number;
+  height: number;
+}
+
 export interface CubismAvatar {
   /** モデルを読み込んで表示する。失敗時は例外（呼び出し側で従来アバター維持）。
    * idleIndex は待機モーションの通し番号。モーション終了後と表示開始時に
@@ -134,6 +145,7 @@ export interface CubismAvatar {
     idleIndex?: number | null,
     expressions?: Record<string, string>,
     neutralExpression?: string | null,
+    view?: CubismView | null,
   ) => Promise<void>;
   hide: () => void;
   isVisible: () => boolean;
@@ -163,7 +175,11 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
   let idleIndex: number | null = null;
   let declaredExpressions: Record<string, string> = {};
   let declaredExpressionActive = false;
+  // 宣言表情の適用世代。モーション再生中に新たに適用された表情は
+  // モーション終了時の解除対象から外す（チップ操作の意図を尊重）
+  let declaredExpressionToken = 0;
   let neutralExpression: string | null = null;
+  let view: CubismView | null = null;
   let motionStopTimer: ReturnType<typeof setTimeout> | null = null;
   let motionToken = 0;
   // モーション終了後にパラメータをデフォルトへ戻すフェード
@@ -186,9 +202,20 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     const mh = model.internalModel?.height || model.height || 1;
     // 全身（上半身モデル含む）が収まるよう高さ基準で合わせる。
     // 横がはみ出す狭い画面（スマホ）では幅基準へ切り替える。
-    const scale = Math.min((h * 0.98) / mh, (w * 0.98) / mw);
+    // view 宣言があるモデルはキャンバス全体ではなく絵柄の範囲を
+    // 基準にし、絵柄の中心が画面中心へ来るようずらす（ずんだもんは
+    // キャンバス上部が余白で絵柄が下寄りのため、そのままだと
+    // 小さく下に寄って下端が切れて見える。2026-12-15 実機観測）。
+    const vw = view && view.width > 0 ? view.width : 1;
+    const vh = view && view.height > 0 ? view.height : 1;
+    const cx = view ? view.centerX : 0.5;
+    const cy = view ? view.centerY : 0.5;
+    const scale = Math.min((h * 0.98) / (mh * vh), (w * 0.98) / (mw * vw));
     model.scale.set(scale);
-    model.position.set(w / 2, h / 2);
+    model.position.set(
+      w / 2 - (cx - 0.5) * mw * scale,
+      h / 2 - (cy - 0.5) * mh * scale,
+    );
   };
 
   // モーション終了後に待機モーションへ戻す。
@@ -411,6 +438,7 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     idle?: number | null,
     expressions?: Record<string, string>,
     neutral?: string | null,
+    nextView?: CubismView | null,
   ) => {
       // 状態の確定はロード成功後。切替中・失敗時に表示中アバター
       // （ハル等）へ新アバターの待機・表情宣言が漏れないようにする
@@ -455,6 +483,21 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
       idleIndex = nextIdle;
       declaredExpressions = nextExpressions;
       neutralExpression = nextNeutral;
+      view =
+        nextView &&
+        [nextView.centerX, nextView.centerY, nextView.width, nextView.height].every(
+          (n) => typeof n === "number" && Number.isFinite(n),
+        ) &&
+        nextView.centerX >= 0 &&
+        nextView.centerX <= 1 &&
+        nextView.centerY >= 0 &&
+        nextView.centerY <= 1 &&
+        nextView.width > 0 &&
+        nextView.width <= 1 &&
+        nextView.height > 0 &&
+        nextView.height <= 1
+          ? nextView
+          : null;
       idleAttemptAt = 0;
       container.classList.remove("hidden");
       visible = true;
@@ -468,10 +511,11 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
       idle?: number | null,
       expressions?: Record<string, string>,
       neutral?: string | null,
+      nextView?: CubismView | null,
     ) {
       // 並行呼び出しで Application が重複生成されないよう直列化する
       const run = showChain.then(() =>
-        showImpl(modelUrl, idle, expressions, neutral),
+        showImpl(modelUrl, idle, expressions, neutral, nextView),
       );
       showChain = run.catch(() => {});
       return run;
@@ -504,6 +548,7 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
           | undefined;
         clearMotionStop();
         const token = ++motionToken;
+        const exprTokenAtStart = declaredExpressionToken;
         neutralFade = null;
         if (durationMs && durationMs > 0 && index !== idleIndex) {
           // 1周（durationMs）終わったらニュートラルへ戻す。
@@ -516,6 +561,14 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
             motionStopTimer = setTimeout(() => {
               motionStopTimer = null;
               if (model === target && visible && token === motionToken) {
+                // 宣言表情（ポーズ含む）が残っていると、表情マネージャが
+                // 毎フレーム腕等のパラメータを書き戻してフェード復帰を
+                // 打ち消す（2026-12-15 実機: ポーズ適用後にモーションを
+                // 再生しても両腕上げのまま戻らなかった）。モーション終了
+                // 時点で表情も解除してデフォルトへ戻す。
+                if (declaredExpressionToken === exprTokenAtStart) {
+                  resetDeclaredExpression();
+                }
                 startNeutralFade();
               }
             }, durationMs);
@@ -554,6 +607,7 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
         // 表情ファイル側の同パラメータを潰してしまう
         exprValues.clear();
         declaredExpressionActive = true;
+        declaredExpressionToken++;
         try {
           const p = model?.expression?.(declared) as
             | Promise<unknown>

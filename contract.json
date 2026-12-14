@@ -506,7 +506,8 @@
     "baseNoArms",
     "fallbacks",
     "expressionMotions",
-    "expressions"
+    "expressions",
+    "view"
    ],
    "id_pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
    "id_must_equal_dirname": true,
@@ -533,7 +534,14 @@
     "description"
    ],
    "expressions": "タグID->{name: model3.json内の表情名, label: チップ表示, description: 対応表}。タグIDは宣言モーションIDと同様に自動取り込みされ [zunda-exp-angry] 等で直接引ける。表情ファイルは同時に1つだけ適用（顔+ポーズの重ね不可）。解除は通常（リセット）",
-   "durationMs": "cubism方式の任意キー。待機モーションが無いモデルで、1周の長さ(ms)を過ぎたらニュートラルへフェード復帰するための値"
+   "durationMs": "cubism方式の任意キー。待機モーションが無いモデルで、1周の長さ(ms)を過ぎたら宣言表情（ポーズ含む）も解除し、ニュートラルへフェード復帰するための値",
+   "view_keys": [
+    "centerX",
+    "centerY",
+    "width",
+    "height"
+   ],
+   "view": "cubism方式の任意キー。モデルキャンバス内で絵柄が占める範囲（キャンバス寸法に対する割合 centerX/centerY/width/height）。中心は0〜1、大きさは1以下。絵柄がキャンバス外へはみ出すモデル（ずんだもんの足先等）では範囲もはみ出してよい。余白が大きく絵柄が偏るモデルで、絵柄中心を画面中心へ合わせ大きさの基準にする。省略時・不正値はキャンバス全体（0.5,0.5,1,1）"
   },
   "not_yet_in_main": [
    "cubismGroup"

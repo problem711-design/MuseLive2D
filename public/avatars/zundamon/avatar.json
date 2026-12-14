@@ -8,6 +8,12 @@
   "width": 1000,
   "height": 1000
  },
+ "view": {
+  "centerX": 0.52,
+  "centerY": 0.73,
+  "width": 0.85,
+  "height": 0.88
+ },
  "motions": {
   "zunda-angry": {
    "label": "怒る",
