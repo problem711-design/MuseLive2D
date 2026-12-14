@@ -13,8 +13,9 @@ MuseVoiceBridge 側には同一内容のコピーを置く。
 レビューで弾く。機械チェックは各リポジトリ内のみで、リポジトリ間の
 同一性はこの手順で守る）。
 
-- PC側テスト: `cd bridge && python3 -m unittest discover -s tests`
-  （`test_contract.py` がルート・イベント・タグ・宣言と契約の一致を見る）
+- PC側テスト: `cd bridge && uv run python -m unittest discover -s tests`
+  （`uv run` 前提。`httpx` を含むプロジェクト依存を解決した環境で実行する。
+  `test_contract.py` がルート・イベント・タグ・宣言と契約の一致を見る）
 - スマホ側テスト: `./gradlew testDebugUnitTest`
   （`ContractTest` が呼び出しパス・SSE処理・契約コピーの一致を見る）
 

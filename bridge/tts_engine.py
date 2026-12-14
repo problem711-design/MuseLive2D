@@ -137,7 +137,8 @@ class MioTTSEngine:
         await self._client.aclose()
         await self.force_kill_all()
 
-    async def unload(self) -> None:
+    async def _unload_locked(self) -> None:
+        """self._lock保持中専用の終了処理（再取得によるデッドロック回避）。"""
         for proc in (self._miotts_proc, self._llama_proc, self._voicevox_proc):
             if proc is not None and proc.poll() is None:
                 _kill_pid_tree(proc.pid)
@@ -154,11 +155,20 @@ class MioTTSEngine:
         self._llama_log_fh = None
         self._voicevox_log_fh = None
 
+    async def unload(self) -> None:
+        # ensure_ready()/_synthesize_voicevox()の子プロセス起動と排他し、
+        # 起動途中のプロセスを取りこぼして孤児化させない。
+        async with self._lock:
+            await self._unload_locked()
+
     async def force_kill_all(self) -> None:
         self._closed = True
         # 自分が起動したプロセスだけを止める。ポート占有プロセスの
         # 無差別killは無関係なアプリを巻き込むため行わない。
-        await self.unload()
+        # ロック保持中に呼ばれる経路は無いため取得して排他する
+        # （内部処理は_unload_locked経由で再取得しない）。
+        async with self._lock:
+            await self._unload_locked()
 
     async def check_idle_unload(self) -> None:
         if self.cfg.tts_idle_unload_sec <= 0:
@@ -208,7 +218,14 @@ class MioTTSEngine:
                     stderr=subprocess.STDOUT,
                     creationflags=CREATE_NO_WINDOW,
                 )
-                await self._wait_http(f"http://127.0.0.1:{self.cfg.llama_port}/health", timeout_sec=60)
+                try:
+                    await self._wait_http(f"http://127.0.0.1:{self.cfg.llama_port}/health", timeout_sec=60)
+                except Exception:
+                    # 起動失敗した自前プロセスを孤児化させない
+                    if self._llama_proc is not None and self._llama_proc.poll() is None:
+                        _kill_pid_tree(self._llama_proc.pid)
+                    self._llama_proc = None
+                    raise
 
             if not _port_open(self.cfg.miotts_port):
                 if not self.cfg.auto_start_tts:
@@ -237,7 +254,19 @@ class MioTTSEngine:
                     stderr=subprocess.STDOUT,
                     creationflags=CREATE_NO_WINDOW,
                 )
-                await self._wait_http(f"http://127.0.0.1:{self.cfg.miotts_port}/docs", timeout_sec=90)
+                try:
+                    await self._wait_http(f"http://127.0.0.1:{self.cfg.miotts_port}/docs", timeout_sec=90)
+                except Exception:
+                    # 起動失敗した自前プロセスを孤児化させない。
+                    # 前段で今回起動したllamaも併せて落とし、再試行時に
+                    # ポートを開けたまま中途半端な状態を残さない。
+                    if self._miotts_proc is not None and self._miotts_proc.poll() is None:
+                        _kill_pid_tree(self._miotts_proc.pid)
+                    if self._llama_proc is not None and self._llama_proc.poll() is None:
+                        _kill_pid_tree(self._llama_proc.pid)
+                    self._miotts_proc = None
+                    self._llama_proc = None
+                    raise
 
     async def _wait_http(self, url: str, timeout_sec: int) -> None:
         deadline = time.monotonic() + timeout_sec

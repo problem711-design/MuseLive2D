@@ -277,7 +277,14 @@ async function main() {
     for (const pose of POSES_LIST) mk(pose.id, pose.label);
   }
   refreshHandPoseButtons();
+  let lastHandPoseMs = 0;
   function applyHandPose() {
+    const nowMs = performance.now();
+    const handDtMs = lastHandPoseMs
+      ? Math.min(100, nowMs - lastHandPoseMs)
+      : 16;
+    lastHandPoseMs = nowMs;
+    const handK = 1 - Math.exp(-handDtMs / 130);
     const targets = new Map<string, number>();
     for (const side of ["L", "R"] as const) {
       const sel = side === "L" ? handPose.handL : handPose.handR;
@@ -290,7 +297,7 @@ async function main() {
     }
     for (const [id, target] of targets) {
       const cur = handPose.values.get(id) ?? 0;
-      const next = cur + (target - cur) * 0.12;
+      const next = cur + (target - cur) * handK;
       handPose.values.set(id, Math.abs(target - next) < 0.001 ? target : next);
       player.setParameter(id, handPose.values.get(id)!);
     }
@@ -1429,8 +1436,9 @@ async function main() {
     if (!freeze && !cubismSolo && motion.activeMotion() === null) {
       const tx = followEl.checked ? gazeX : 0;
       const ty = followEl.checked ? gazeY : 0;
-      smX += (tx - smX) * 0.16;
-      smY += (ty - smY) * 0.16;
+      const gazeK = 1 - Math.exp(-dtMs / 96);
+      smX += (tx - smX) * gazeK;
+      smY += (ty - smY) * gazeK;
       if (Math.abs(smX) > 0.004 || Math.abs(smY) > 0.004) {
         player.setParameter("ParamAngleX", smX * 26);
         player.setParameter("ParamAngleY", smY * 18);
@@ -1453,8 +1461,9 @@ async function main() {
           tl = breath * 1.6 + Math.sin(now * 0.0011) * 1.3 + roll * 0.3;
           tr = breath * 1.6 + Math.sin(now * 0.0011 + 0.6) * 1.3 + roll * 0.3;
         }
-        armSm.l += (tl - armSm.l) * 0.07;
-        armSm.r += (tr - armSm.r) * 0.07;
+        const armK = 1 - Math.exp(-dtMs / 230);
+        armSm.l += (tl - armSm.l) * armK;
+        armSm.r += (tr - armSm.r) * armK;
         player.setParameter("ParamArmL", armSm.l);
         player.setParameter("ParamArmR", armSm.r);
       }

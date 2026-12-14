@@ -252,14 +252,16 @@ class Broker:
     ) -> None:
         gen = self.generation_id
         now = time.monotonic()
-        for c in chunks:
+        for idx, c in enumerate(chunks):
             while self.tts_queue.qsize() >= MAX_TTS_QUEUE_SIZE:
                 try:
                     self.tts_queue.get_nowait()
                     self.tts_queue.task_done()
                 except asyncio.QueueEmpty:
                     break
-            await self.tts_queue.put((gen, c, now, preset_id, avatar_id))
+            await self.tts_queue.put(
+                (gen, c, now, preset_id, avatar_id if idx == 0 else None)
+            )
 
     async def stop_all(self) -> None:
         self.generation_id += 1
@@ -335,8 +337,8 @@ class Broker:
                     len(chunk.speech_text) / 5.5 / max(0.5, cfg.playback_speed) + 1.5,
                 )
                 self.speaking_until = max(
-                    self.speaking_until, time.monotonic() + est_sec
-                )
+                    time.monotonic(), self.speaking_until
+                ) + est_sec
                 await self.broadcast(
                     "speak",
                     {
@@ -654,8 +656,10 @@ async def _sse_stream(request: Request, client_name: str):
 
 def _serve_wav(filename: str) -> FileResponse:
     safe_name = Path(filename).name
+    if not safe_name or safe_name in {".", ".."}:
+        raise HTTPException(status_code=404, detail="Not found")
     target = WAV_DIR / safe_name
-    if not target.exists():
+    if not target.is_file():
         raise HTTPException(status_code=404, detail="Not found")
     return FileResponse(target, media_type="audio/wav")
 
@@ -786,7 +790,7 @@ async def local_shutdown(request: Request, authorization: str | None = Header(de
 
 
 @local_app.get("/api/events")
-async def local_events(request: Request, token: str = Query(...), authorization: str | None = Header(default=None)):
+async def local_events(request: Request, token: str | None = Query(default=None), authorization: str | None = Header(default=None)):
     _require_local_auth(request, authorization, query_token=token)
     return await _sse_stream(request, "pc")
 
@@ -875,6 +879,8 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
     _require_muse_auth(request, authorization)
     if broker.seen_turn(req.turn_id):
         return {"ok": True, "deduped": True}
+    if len(req.text.encode("utf-8")) > 120 * 1024:
+        raise HTTPException(status_code=413, detail="Text too large")
     text = req.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Empty text")
@@ -1228,14 +1234,21 @@ async def shutdown_all_tasks() -> None:
         await broker.stop_all()
     except Exception:
         pass
-    if broker.worker_task:
-        broker.worker_task.cancel()
-    if broker.housekeep_task:
-        broker.housekeep_task.cancel()
-    if broker.jiritsu_task:
-        broker.jiritsu_task.cancel()
+    _broker_tasks = [
+        t
+        for t in (broker.worker_task, broker.housekeep_task, broker.jiritsu_task)
+        if t is not None
+    ]
+    for _task in _broker_tasks:
+        _task.cancel()
+    if _broker_tasks:
+        await asyncio.gather(*_broker_tasks, return_exceptions=True)
     try:
         await muse.stop_all()
+    except Exception:
+        pass
+    try:
+        await tts.close()
     except Exception:
         pass
     try:
@@ -1253,6 +1266,25 @@ async def serve_all() -> None:
     print(f"[Bridge] Phone API (8767): http://127.0.0.1:{cfg.phone_port}/ (Tailscale Funnel対象)")
     print(f"[Bridge] Muse VM   (8766): http://127.0.0.1:{cfg.muse_port}/api/speak (Tailscale Serve 8443向け)")
     print("[Bridge] tokens: bridge/secrets.json を参照（ログには出さない）")
+
+    import logging as _logging
+    import re as _re
+
+    class _TokenRedactor(_logging.Filter):
+        def filter(self, record):  # type: ignore[override]
+            try:
+                _msg = record.getMessage()
+            except Exception:
+                return True
+            _redacted = _re.sub(
+                r"([?&]token=)[^&\s\"']*", r"\g<1>***", _msg
+            )
+            if _redacted != _msg:
+                record.msg = _redacted
+                record.args = ()
+            return True
+
+    _logging.getLogger("uvicorn.access").addFilter(_TokenRedactor())
 
     servers = [
         MultiServer(uvicorn.Config(local_app, host="127.0.0.1", port=cfg.local_port, log_level="info")),

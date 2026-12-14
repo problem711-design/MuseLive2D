@@ -25,13 +25,39 @@ const DISPLAY_CDN =
 
 const scriptPromises = new Map<string, Promise<void>>();
 
-function loadScript(src: string): Promise<void> {
+// SRI ハッシュ（値が空の間は integrity 属性を付けない）。
+// TODO(SRI): ハッシュを生成して埋める:
+//   curl -fsSL <URL> | openssl dgst -sha384 -binary | base64 -A
+// （出力に "sha384-" を前置したものが integrity 値）
+// CORE_CDN / CORE_LOCAL はバージョン未固定のため SRI 対象外
+// （固定しない公式CDNを固定ハッシュで縛ると更新に追従できなくなる）。
+const SCRIPT_INTEGRITY: Record<string, string> = {
+  [PIXI_CDN]: "",
+  [DISPLAY_CDN]: "",
+};
+
+// 固定係数（60fps前提の 0.18 / 0.14）を dt 依存に換算した時定数（ms）。
+// tau = -dt / ln(1 - f)（dt = 1000/60ms）: f=0.18 → 約84ms、f=0.14 → 約111ms。
+const EXPR_TAU_MS = 84;
+const GAZE_TAU_MS = 111;
+let lastSmoothingAt = 0;
+
+function dampFactor(dtMs: number, tauMs: number): number {
+  return 1 - Math.exp(-Math.max(0, dtMs) / tauMs);
+}
+
+function loadScript(
+  src: string,
+  integrity: string = SCRIPT_INTEGRITY[src] ?? "",
+): Promise<void> {
   const cached = scriptPromises.get(src);
   if (cached) return cached;
   const p = new Promise<void>((resolve, reject) => {
     const el = document.createElement("script");
     el.src = src;
     el.async = true;
+    el.crossOrigin = "anonymous";
+    if (integrity) el.integrity = integrity;
     el.onload = () => resolve();
     el.onerror = () => {
       scriptPromises.delete(src);
@@ -411,6 +437,18 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     // 表情は目標値へ滑らかに寄せる（瞬時切替だと顔が跳ぶ）。
     // 再生中は一切書かない（0 を書くとモーション側の顔を潰す）。
     // exprValues は凍結し、終了後にそのまま表情タグの顔へ戻る。
+    // 補間係数はフレームレート非依存にする（1-exp(-dt/tau)）。
+    const smoothingNow = performance.now();
+    const smoothingDtMs = Math.min(
+      Math.max(
+        lastSmoothingAt ? smoothingNow - lastSmoothingAt : 1000 / 60,
+        0,
+      ),
+      100,
+    );
+    lastSmoothingAt = smoothingNow;
+    const exprK = dampFactor(smoothingDtMs, EXPR_TAU_MS);
+    const gazeK = dampFactor(smoothingDtMs, GAZE_TAU_MS);
     const targets = expression ? (EXPRESSIONS[expression] ?? {}) : {};
     const keys = acting
       ? new Set<string>()
@@ -418,7 +456,7 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     for (const id of keys) {
       const target = targets[id] ?? 0;
       const cur = exprValues.get(id) ?? 0;
-      const next = cur + (target - cur) * 0.18;
+      const next = cur + (target - cur) * exprK;
       if (Math.abs(target - next) < 0.005) {
         if (target === 0) exprValues.delete(id);
         else exprValues.set(id, target);
@@ -430,8 +468,8 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     }
     // 視線追従（目玉＋顔の向きを少し）
     const gt = gazeTarget ?? { x: 0, y: 0 };
-    gaze.x += (gt.x - gaze.x) * 0.14;
-    gaze.y += (gt.y - gaze.y) * 0.14;
+    gaze.x += (gt.x - gaze.x) * gazeK;
+    gaze.y += (gt.y - gaze.y) * gazeK;
     // 視線は毎フレーム適用する（0へ戻る過程で凍結させない）。
     // 頷き等のタグ動作は視線の角度へ加算する。
     // 視線の顔角度もモーション再生中は書かない（モーションの首の動きを

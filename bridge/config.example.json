@@ -53,10 +53,10 @@
   "client_heartbeat_timeout_sec": 35,
   "playback_speed": 1.08,
   "chat_voice_map": {
-    "43bd52b6-6ccc-4cf4-8db1-27c0050e6fa4": {
+    "<your-voice-chat-uuid>": {
       "preset": "muse"
     },
-    "a89ececf-f01d-446f-a023-3dda84a5c6d0": {
+    "<your-male-chat-uuid>": {
       "preset": "muse-male"
     }
   }

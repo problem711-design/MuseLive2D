@@ -439,6 +439,8 @@ export async function initAvatarMotions(
           v.height <= 1
             ? v
             : null;
+        // show() 開始前に別アバターへ切り替わっていたら、古い側を表示しない
+        if (token !== loadToken) return;
         await ctl.show(
           `${baseUrl}avatars/${loaded.id}/${loaded.model}`,
           typeof idleIdx === "number" ? idleIdx : null,
@@ -447,6 +449,8 @@ export async function initAvatarMotions(
           view,
         );
       } catch (e) {
+        // 古い世代の失敗で新しいアバターの表示・フォールバックを上書きしない
+        if (token !== loadToken) return;
         onStatus?.(
           `${loaded.label} の読み込みに失敗しました（素材配置と回線を確認）: ${e instanceof Error ? e.message : String(e)}`,
           true,
@@ -459,8 +463,10 @@ export async function initAvatarMotions(
         return;
       }
       if (token !== loadToken) {
-        // 読み込み中に別アバターへ切り替わっていたら表示を戻す
-        if (decl?.kind !== "cubism") ctl.hide();
+        // await 中に別アバターへ切り替わっていたら、show() が表示した古い
+        // モデルをこの世代で即座に隠す（次の世代の show() は showChain 上で
+        // 直列化され、ここでの hide の後に表示するので新しい側を隠さない）。
+        ctl.hide();
         return;
       }
       document.body.classList.add("cubism-active");

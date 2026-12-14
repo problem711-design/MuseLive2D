@@ -31,7 +31,8 @@ class ApprovalRegistry:
         now = time.time()
         approval_id = uuid.uuid4().hex[:12]
         code = f"{secrets.randbelow(10000):04d}"
-        code_hash = self._hash_code(code)
+        code_salt = secrets.token_hex(16)
+        code_hash = self._hash_code(code, code_salt)
         expires_at = now + _TTL_SECONDS
 
         entry: dict[str, Any] = {
@@ -40,6 +41,7 @@ class ApprovalRegistry:
             "detail": detail,
             "level": level,
             "code_hash": code_hash,
+            "code_salt": code_salt,
             "expires_at": expires_at,
             "status": "pending",
             "attempts": 0,
@@ -128,7 +130,11 @@ class ApprovalRegistry:
                 return self._response_view(entry, via), 403
 
             if level == "L2":
-                candidate_hash = self._hash_code(code) if isinstance(code, str) else ""
+                candidate_hash = (
+                    self._hash_code(code, entry.get("code_salt", ""))
+                    if isinstance(code, str)
+                    else ""
+                )
                 if not hmac.compare_digest(candidate_hash, entry["code_hash"]):
                     entry["attempts"] += 1
                     if entry["attempts"] >= _MAX_L2_ATTEMPTS:
@@ -155,8 +161,8 @@ class ApprovalRegistry:
             return self._response_view(entry, via), 200
 
     @staticmethod
-    def _hash_code(code: str) -> str:
-        return hashlib.sha256(code.encode("utf-8")).hexdigest()
+    def _hash_code(code: str, salt: str = "") -> str:
+        return hashlib.sha256(f"{salt}:{code}".encode("utf-8")).hexdigest()
 
     @staticmethod
     def _public_view(entry: dict[str, Any]) -> dict[str, Any]:

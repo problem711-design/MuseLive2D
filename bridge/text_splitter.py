@@ -63,6 +63,7 @@ CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
 MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
 URL_RE = re.compile(r"(https?://\S+|www\.\S+)")
 INLINE_CODE_RE = re.compile(r"`([^`]*)`")
+CODE_SPAN_RE = re.compile(r"```[\s\S]*?```|``[\s\S]*?``|`[^`\n]*`")
 PARENS_RE = re.compile(r"（[^（）]*）|\([^()]*\)")
 QUOTES_RE = re.compile(r"[「」『』]")
 NUMBER_COMMA_RE = re.compile(r"(?<=\d),(?=\d{3}\b)")
@@ -190,15 +191,68 @@ def parse_tags(
     return extracted, cleaned
 
 
-def strip_tags_keep_markdown(raw: str) -> str:
-    def _only_known_or_bracket_tag(m: re.Match[str]) -> str:
+def _is_known_tag(
+    inner: str, motion_map: dict[str, str], expression_map: dict[str, str]
+) -> bool:
+    tokens = [t.strip() for t in re.split(r"[:,\s]+", inner) if t.strip()]
+    for tok in tokens:
+        low = tok.lower()
+        if "=" in low:
+            k, v = low.split("=", 1)
+            if k in ("expr", "expression") and v in expression_map:
+                return True
+            if k == "motion" and v in motion_map:
+                return True
+            if k in ("handl", "hand_l") and v in HAND_MAP:
+                return True
+            if k in ("handr", "hand_r") and v in HAND_MAP:
+                return True
+            if k == "pose" and v in POSE_MAP:
+                return True
+            continue
+        if (
+            low in expression_map
+            or low in motion_map
+            or low in POSE_MAP
+            or low in HAND_MAP
+        ):
+            return True
+    return False
+
+
+def _code_spans(text: str) -> list[tuple[int, int]]:
+    return [(m.start(), m.end()) for m in CODE_SPAN_RE.finditer(text)]
+
+
+def strip_tags_keep_markdown(
+    raw: str, motion_map=None, expression_map=None
+) -> str:
+    if motion_map is None:
+        motion_map = _motion_map()
+    if expression_map is None:
+        expression_map = _expression_map()
+    # コードスパン/ブロック内はタグとして扱わないよう保護する
+    protected_parts: list[str] = []
+
+    def _protect(m: re.Match[str]) -> str:
+        protected_parts.append(m.group(0))
+        return f"\x00{len(protected_parts) - 1}\x00"
+
+    protected = CODE_SPAN_RE.sub(_protect, raw)
+
+    def _only_known_tag(m: re.Match[str]) -> str:
         # [text](url) の後ろに (url) が続く場合は残す
         end = m.end()
-        if end < len(raw) and raw[end : end + 1] == "(":
+        if end < len(protected) and protected[end : end + 1] == "(":
             return m.group(0)
-        return ""
+        if _is_known_tag(m.group(1), motion_map, expression_map):
+            return ""
+        return m.group(0)
 
-    return TAG_RE.sub(_only_known_or_bracket_tag, raw).strip()
+    cleaned = TAG_RE.sub(_only_known_tag, protected)
+    for idx, part in enumerate(protected_parts):
+        cleaned = cleaned.replace(f"\x00{idx}\x00", part)
+    return cleaned.strip()
 
 
 def sanitize_for_speech(text: str) -> str:
@@ -279,7 +333,7 @@ def _split_sentences(body: str, max_chars: int = 42) -> list[str]:
 
 
 def _split_line_segments(
-    line: str, motion_map=None, expression_map=None
+    line: str, motion_map=None, expression_map=None, in_fenced_block: bool = False
 ) -> list[tuple[dict[str, str | None], str]]:
     """1行をタグ出現位置で区切る。
 
@@ -296,8 +350,14 @@ def _split_line_segments(
         "handR": None,
         "pose": None,
     }
+    if in_fenced_block:
+        return [(dict(current), line)]
+    code_spans = _code_spans(line)
     pos = 0
     for m in TAG_RE.finditer(line):
+        # コードスパン/ブロック内はタグとして扱わない
+        if any(start <= m.start() < end for start, end in code_spans):
+            continue
         # Markdown リンク [text](url) はタグではない
         if line[m.end() : m.end() + 1] == "(":
             continue
@@ -307,14 +367,14 @@ def _split_line_segments(
         if all(v is None for v in tags.values()):
             continue
         before = line[pos : m.start()]
-        if strip_tags_keep_markdown(before):
+        if strip_tags_keep_markdown(before, motion_map, expression_map):
             segments.append((dict(current), before))
         for key, value in tags.items():
             if value is not None:
                 current[key] = value
         pos = m.end()
     tail = line[pos:]
-    if strip_tags_keep_markdown(tail):
+    if strip_tags_keep_markdown(tail, motion_map, expression_map):
         segments.append((dict(current), tail))
     elif segments:
         # 末尾タグだけの行（「文。[guts]」）は直前区切りに効かせる
@@ -350,8 +410,17 @@ def build_utterances(
             default_motion.strip().lower(), default_motion
         )
 
+    in_fenced_block = False
     for line in [ln.strip() for ln in raw_text.splitlines() if ln.strip()]:
-        disp = strip_tags_keep_markdown(line)
+        is_fence_delim = line.startswith("```")
+        inside_code_block = in_fenced_block or is_fence_delim
+        if is_fence_delim and line.count("```") % 2 == 1:
+            in_fenced_block = not in_fenced_block
+        disp = (
+            line
+            if inside_code_block
+            else strip_tags_keep_markdown(line, motion_map, expression_map)
+        )
         if disp:
             display_lines.append(disp)
 
@@ -363,9 +432,13 @@ def build_utterances(
         # 音声の文タイミングと合わなくなる。
         line_chunk_idx = 0
         for tags, segment in _split_line_segments(
-            line, motion_map, expression_map
+            line, motion_map, expression_map, in_fenced_block=inside_code_block
         ):
-            speech_body = sanitize_for_speech(strip_tags_keep_markdown(segment))
+            speech_body = sanitize_for_speech(
+                segment
+                if inside_code_block
+                else strip_tags_keep_markdown(segment, motion_map, expression_map)
+            )
             if not speech_body:
                 continue
             sentences = _split_sentences(speech_body)

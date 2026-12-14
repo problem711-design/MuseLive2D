@@ -351,7 +351,10 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
         currentStatus = "idle";
         updateBadge();
         callbacks.onStatusChange?.("idle");
-        showBubble(bubbleTextEl.textContent ?? "", 8000);
+        const bubbleText = bubbleTextEl.textContent ?? "";
+        if (bubbleText) {
+          showBubble(bubbleText, 8000);
+        }
       } else {
         updateBadge();
       }
