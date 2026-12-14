@@ -425,3 +425,14 @@ body.light #chat-input {
   background: rgba(255, 40, 60, 0.95);
   transform: scale(1.05);
 }
+/* スマホWebView埋め込み: アバターと吹き出しだけ出す */
+body.embed-phone .panel,
+body.embed-phone #chat-bar,
+body.embed-phone #params,
+body.embed-phone #status,
+body.embed-phone #panel-toggle,
+body.embed-phone #hud-shutdown-btn,
+body.embed-phone #audio-unlock-btn,
+body.embed-phone #hint {
+  display: none !important;
+}

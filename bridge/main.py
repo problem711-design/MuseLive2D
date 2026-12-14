@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import io
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -19,7 +20,7 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -35,6 +36,7 @@ from config import (
     refresh_voice_presets,
     save_custom_voice_presets,
 )
+from approval import ApprovalRegistry
 from muse_client import MuseClient
 from router import AudioRouter, RouteMode
 from text_splitter import UtteranceChunk, build_utterances
@@ -47,6 +49,7 @@ sec = load_or_create_secrets()
 muse = MuseClient(cfg)
 tts = MioTTSEngine(cfg)
 router = AudioRouter(heartbeat_timeout_sec=cfg.client_heartbeat_timeout_sec)
+approvals = ApprovalRegistry(log_path=Path(__file__).parent / "approval_log.jsonl")
 
 
 class TalkRequest(BaseModel):
@@ -71,6 +74,18 @@ class RouteRequest(BaseModel):
 
 class VoiceRequest(BaseModel):
     preset: str
+
+
+class ApprovalCreateRequest(BaseModel):
+    title: str
+    detail: str = ""
+    level: str = "L1"
+
+
+class ApprovalRespondRequest(BaseModel):
+    decision: str
+    code: str | None = None
+    via: str = "voice"
 
 
 VOICE_ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
@@ -322,6 +337,22 @@ def _require_local_auth(request: Request, authorization: str | None, query_token
 def _require_phone_auth(request: Request, authorization: str | None, query_token: str | None = None) -> None:
     if not _token_ok(_bearer_token(authorization, query_token), sec.phone_token):
         raise HTTPException(status_code=401, detail="Invalid phone token")
+
+
+AVATAR_COOKIE = "muse_avatar_session"
+
+
+def _avatar_cookie_value() -> str:
+    # phone_tokenそのものはCookieに入れず、用途限定の派生値を使う
+    return hashlib.sha256(f"{sec.phone_token}:avatar".encode("utf-8")).hexdigest()
+
+
+def _require_phone_auth_or_cookie(request: Request, authorization: str | None, query_token: str | None = None) -> None:
+    if _token_ok(_bearer_token(authorization, query_token), sec.phone_token):
+        return
+    if _token_ok(request.cookies.get(AVATAR_COOKIE), _avatar_cookie_value()):
+        return
+    raise HTTPException(status_code=401, detail="Invalid phone token")
 
 
 def _require_muse_auth(request: Request, authorization: str | None) -> None:
@@ -637,6 +668,29 @@ async def muse_delete_voice(preset_id: str, request: Request, authorization: str
     return {"ok": True, "deleted": preset_id, "presets": cfg.voice_presets}
 
 
+@muse_app.post("/api/approval")
+async def muse_create_approval(req: ApprovalCreateRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_muse_auth(request, authorization)
+    title = req.title.strip()
+    if not title or len(title) > 200 or len(req.detail) > 1000:
+        raise HTTPException(status_code=400, detail="title/detail too long or empty")
+    try:
+        created = approvals.create(title, req.detail.strip(), req.level)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    await broker.broadcast("approval_request", created)
+    return {"ok": True, **created}
+
+
+@muse_app.get("/api/approval/{approval_id}")
+async def muse_get_approval(approval_id: str, request: Request, authorization: str | None = Header(default=None)):
+    _require_muse_auth(request, authorization)
+    found = approvals.get(approval_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    return found
+
+
 # ============================================================
 # 3) Port 8767: Androidスマホアプリ専用 (Funnel公開対象・phone_token必須)
 # ============================================================
@@ -667,7 +721,7 @@ async def phone_events(
     token: str | None = Query(default=None),
     authorization: str | None = Header(default=None),
 ):
-    _require_phone_auth(request, authorization, query_token=token)
+    _require_phone_auth_or_cookie(request, authorization, query_token=token)
     return await _sse_stream(request, "phone")
 
 
@@ -678,13 +732,13 @@ async def phone_wav(
     token: str | None = Query(default=None),
     authorization: str | None = Header(default=None),
 ):
-    _require_phone_auth(request, authorization, query_token=token)
+    _require_phone_auth_or_cookie(request, authorization, query_token=token)
     return _serve_wav(filename)
 
 
 @phone_app.get("/api/voice")
 async def phone_get_voice(request: Request, authorization: str | None = Header(default=None)):
-    _require_phone_auth(request, authorization)
+    _require_phone_auth_or_cookie(request, authorization)
     return {"current": tts.current_preset_id, "presets": cfg.voice_presets}
 
 
@@ -701,7 +755,7 @@ async def phone_set_voice(req: VoiceRequest, request: Request, authorization: st
 
 @phone_app.get("/api/route")
 async def phone_get_route(request: Request, authorization: str | None = Header(default=None)):
-    _require_phone_auth(request, authorization)
+    _require_phone_auth_or_cookie(request, authorization)
     return router.snapshot()
 
 
@@ -716,7 +770,7 @@ async def phone_set_route(req: RouteRequest, request: Request, authorization: st
 
 @phone_app.get("/api/channels")
 async def phone_channels(request: Request, authorization: str | None = Header(default=None)):
-    _require_phone_auth(request, authorization)
+    _require_phone_auth_or_cookie(request, authorization)
     return {"default": cfg.default_channel, "channels": cfg.channels}
 
 
@@ -735,6 +789,42 @@ async def phone_stop(request: Request, authorization: str | None = Header(defaul
         raise HTTPException(status_code=403, detail="Phone talk is disabled in config")
     await broker.stop_all()
     return {"ok": True}
+
+
+@phone_app.post("/api/approval/{approval_id}/respond")
+async def phone_respond_approval(approval_id: str, req: ApprovalRespondRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_phone_auth(request, authorization)
+    result, status = approvals.respond(approval_id, req.decision, req.code, req.via)
+    if status in (200, 409, 410):
+        await broker.broadcast("approval_resolved", result)
+    return JSONResponse(result, status_code=status)
+
+
+@phone_app.get("/avatar/{asset_path:path}")
+async def phone_avatar(asset_path: str, request: Request, authorization: str | None = Header(default=None)):
+    """スマホWebView向けビューア資産配信。初回はAuthorizationヘッダ、
+    以降は派生Cookieで認証する（WebViewのサブリソースにヘッダを付けられないため）。"""
+    _require_phone_auth_or_cookie(request, authorization)
+    rel = asset_path.strip("/") or "index.html"
+    target = (DIST_DIR / rel).resolve()
+    if DIST_DIR.resolve() not in target.parents and target != DIST_DIR.resolve():
+        raise HTTPException(status_code=404, detail="Not found")
+    if target.is_dir():
+        target = target / "index.html"
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Not found (dist未ビルドの可能性)")
+    resp = FileResponse(target)
+    if _token_ok(_bearer_token(authorization), sec.phone_token):
+        resp.set_cookie(
+            AVATAR_COOKIE,
+            _avatar_cookie_value(),
+            max_age=7 * 24 * 3600,
+            path="/",
+            httponly=True,
+            samesite="strict",
+            secure=(request.headers.get("x-forwarded-proto") == "https"),
+        )
+    return resp
 
 
 class MultiServer(uvicorn.Server):

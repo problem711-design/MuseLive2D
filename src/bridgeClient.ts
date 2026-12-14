@@ -62,8 +62,14 @@ const QUICK_PROMPTS = [
 export function initBridgeUI(callbacks: BridgeCallbacks) {
   const urlParams = new URLSearchParams(location.search);
   const compact = urlParams.get("compact") === "1" || window.innerWidth <= 640;
-  if (compact) {
+  // スマホアプリWebView埋め込み: 音声再生はネイティブ側、ここは表示と無音口パクのみ。
+  // 認証はブリッジが発行したCookie（/avatar/ 初回アクセス時）を使う。
+  const embedPhone = urlParams.get("embed") === "phone";
+  if (compact || embedPhone) {
     document.body.classList.add("compact");
+  }
+  if (embedPhone) {
+    document.body.classList.add("embed-phone");
   }
 
   const panelToggleBtn = document.getElementById("panel-toggle") as HTMLButtonElement | null;
@@ -178,7 +184,7 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
           ? "ミュート"
           : "PC音声";
     const qSuffix = speakQueue.length > 0 ? `(残${speakQueue.length})` : "";
-    bridgeBadgeEl.textContent = token ? `${stLabel}${qSuffix} / ${rtLabel}` : "ブリッジ未接続";
+    bridgeBadgeEl.textContent = token || embedPhone ? `${stLabel}${qSuffix} / ${rtLabel}` : "ブリッジ未接続";
     bridgeBadgeEl.title = token
       ? `最終受信: ${lastEventTimeText} / キュー: ${speakQueue.length} / PC:${pcOnline ? "ON" : "OFF"} / スマホ:${phoneOnline ? "ON" : "OFF"}`
       : "ブリッジ未接続";
@@ -430,7 +436,7 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
   let es: EventSource | null = null;
   function connectSse() {
     es?.close();
-    es = new EventSource(`/api/events?client=pc&token=${encodeURIComponent(token)}`);
+    es = new EventSource(`/api/events?client=${embedPhone ? "avatar" : "pc"}&token=${encodeURIComponent(token)}`);
 
     es.addEventListener("status", (ev) => {
       markEventReceived();
@@ -460,7 +466,7 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
       if (item.expires_at !== undefined && nowSec > item.expires_at) {
         return;
       }
-      if (item.target !== "pc") {
+      if (item.target !== (embedPhone ? "phone" : "pc")) {
         // スマホ宛て・ミュート宛てはPCの再生キューに積まず吹き出しのみ。
         // 積むと無音で実時間分キューを占有し、解除時に一斉再生になる。
         showBubble(item.text, 8000);
@@ -528,6 +534,12 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
   }
 
   async function bootstrap() {
+    if (embedPhone) {
+      updateBadge();
+      await loadMetadata();
+      connectSse();
+      return;
+    }
     try {
       const r = await fetch("/api/local-auth", { cache: "no-store" });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);

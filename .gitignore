@@ -27,3 +27,6 @@ Thumbs.db
 # Registered voice presets (user voice data)
 bridge/voices/
 bridge/voice_presets.json
+
+# Approval audit log
+bridge/approval_log.jsonl
