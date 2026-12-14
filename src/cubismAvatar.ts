@@ -239,6 +239,8 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
           resolution: Math.min(window.devicePixelRatio || 1, 1.5),
           autoDensity: true,
         });
+        // 内蔵GPU前提で約30fps上限（60Hz環境で実効20fpsに落ちないよう32）
+        (app as AnyObj).ticker.maxFPS = 32;
         container.appendChild((app as AnyObj).view as HTMLCanvasElement);
         resizeObserver = new ResizeObserver(fit);
         resizeObserver.observe(container);

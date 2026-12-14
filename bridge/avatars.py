@@ -97,6 +97,43 @@ def list_avatars() -> list[dict[str, Any]]:
     return result
 
 
+_declared_ids_cache: tuple[tuple, list[str]] | None = None
+
+
+def _declarations_stamp() -> tuple:
+    """宣言ファイル群の変更検知用スタンプ（パスとmtime）。"""
+    root = _avatars_root()
+    if root is None:
+        return ()
+    stamp = []
+    for child in sorted(root.iterdir()):
+        path = child / "avatar.json"
+        try:
+            st = path.stat()
+            stamp.append((str(path), st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    return tuple(stamp)
+
+
+def declared_motion_ids() -> list[str]:
+    """全アバター宣言のモーションID一覧（タグ辞書の自動取り込み用）。
+
+    text_splitter の extra_motion_ids に渡す。宣言が読めなければ空。
+    発話ごとに呼ばれるため、宣言ファイルのmtimeが変わるまでキャッシュする。
+    """
+    global _declared_ids_cache
+    stamp = _declarations_stamp()
+    if _declared_ids_cache is not None and _declared_ids_cache[0] == stamp:
+        return list(_declared_ids_cache[1])
+    ids: set[str] = set()
+    for avatar in list_avatars():
+        ids.update(avatar.get("motions") or ())
+    result = sorted(ids)
+    _declared_ids_cache = (stamp, result)
+    return list(result)
+
+
 def get_avatar(avatar_id: str) -> tuple[Path, dict[str, Any]] | None:
     if not AVATAR_ID_RE.fullmatch(avatar_id):
         return None

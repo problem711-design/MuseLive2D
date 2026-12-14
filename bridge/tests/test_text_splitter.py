@@ -81,6 +81,66 @@ class PresetMotionTagTest(unittest.TestCase):
             [c.motion for c in chunks], ["stretch", "salute", "guts"]
         )
 
+class DeclaredMotionTagTest(unittest.TestCase):
+    """avatar.json 宣言由来のモーションID（ハル等）の自動取り込み。"""
+
+    HARU_IDS = ["haru-idle"] + [f"haru-m{i:02d}" for i in range(1, 27)]
+
+    def test_declared_ids_parse_as_motion(self):
+        for mid in self.HARU_IDS:
+            tags, cleaned = parse_tags(f"[{mid}]本文だぜ", self.HARU_IDS)
+            self.assertEqual(tags["motion"], mid)
+            self.assertEqual(cleaned, "本文だぜ")
+
+    def test_undeclared_id_still_dropped(self):
+        tags, _ = parse_tags("[haru-m12]本文だぜ")
+        self.assertIsNone(tags["motion"])
+
+    def test_motion_equals_form_declared(self):
+        tags, _ = parse_tags("[motion=haru-m12]本文だぜ", self.HARU_IDS)
+        self.assertEqual(tags["motion"], "haru-m12")
+
+    def test_combined_expression_and_declared(self):
+        tags, _ = parse_tags("[sad:droop]しょんぼりだぜ", self.HARU_IDS)
+        self.assertEqual(tags["expression"], "sad")
+        self.assertEqual(tags["motion"], "Droop")
+
+    def test_build_utterances_splits_per_sentence_with_declared(self):
+        _, chunks = build_utterances(
+            "[haru-m12]十二番です。[haru-m03]三番です。",
+            extra_motion_ids=self.HARU_IDS,
+        )
+        self.assertEqual(
+            [(c.motion, c.speech_text) for c in chunks],
+            [("haru-m12", "十二番です。"), ("haru-m03", "三番です。")],
+        )
+
+    def test_display_text_has_no_declared_tag(self):
+        display, _ = build_utterances(
+            "[haru-m12]十二番です。", extra_motion_ids=self.HARU_IDS
+        )
+        self.assertEqual(display, "十二番です。")
+
+    def test_combined_expression_and_declared_motion(self):
+        tags, _ = parse_tags("[sad:haru-m12]しょんぼりだぜ", self.HARU_IDS)
+        self.assertEqual(tags["expression"], "sad")
+        self.assertEqual(tags["motion"], "haru-m12")
+
+    def test_default_motion_declared(self):
+        _, chunks = build_utterances(
+            "本文だぜ。", default_motion="haru-m12", extra_motion_ids=self.HARU_IDS
+        )
+        self.assertEqual(chunks[0].motion, "haru-m12")
+
+    def test_declared_id_case_and_underscore_preserved(self):
+        tags, _ = parse_tags("[haru_m01]本文だぜ", ["Haru_M01"])
+        self.assertEqual(tags["motion"], "Haru_M01")
+
+    def test_invalid_declared_ids_ignored(self):
+        tags, _ = parse_tags("[nod]うん", ["nod", "BAD ID!", "../evil", 12, None])
+        # 既存辞書の nod -> Nod が上書きされない
+        self.assertEqual(tags["motion"], "Nod")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -49,6 +49,35 @@ class LoadDeclarationTest(unittest.TestCase):
             self.assertIsNotNone(decl)
             self.assertEqual(list(decl["motions"].keys()), ["wave"])
 
+class DeclaredMotionIdsTest(unittest.TestCase):
+    def setUp(self):
+        avatars._declared_ids_cache = None
+
+    def tearDown(self):
+        avatars._declared_ids_cache = None
+
+    def test_union_across_avatars(self):
+        decls = [
+            {"id": "a", "label": "A", "motions": ["wave", "haru-m01"], "fallbacks": {}},
+            {"id": "b", "label": "B", "motions": ["haru-m01", "haru-m12"], "fallbacks": {}},
+        ]
+        orig = avatars.list_avatars
+        avatars.list_avatars = lambda: decls
+        try:
+            self.assertEqual(
+                avatars.declared_motion_ids(), ["haru-m01", "haru-m12", "wave"]
+            )
+        finally:
+            avatars.list_avatars = orig
+
+    def test_empty_when_no_avatars(self):
+        orig = avatars.list_avatars
+        avatars.list_avatars = lambda: []
+        try:
+            self.assertEqual(avatars.declared_motion_ids(), [])
+        finally:
+            avatars.list_avatars = orig
+
 
 if __name__ == "__main__":
     unittest.main()

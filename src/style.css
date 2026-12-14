@@ -555,12 +555,20 @@ body.motion-playing #stage {
 /* モーション再生中は重い装飾を止める（内蔵GPU対策）:
    backdrop-filter のぼかしと蒸気アニメは全画面再描画を誘発する */
 body.motion-playing .panel,
-body.motion-playing #speech-bubble {
+body.motion-playing #speech-bubble,
+body.cubism-active:not(.compare) .panel,
+body.cubism-active:not(.compare) #speech-bubble {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-body.motion-playing .hangar-steam {
+body.motion-playing .hangar-steam,
+body.cubism-active:not(.compare) .hangar-steam {
   animation-play-state: paused;
+  opacity: 0;
+}
+/* ぼかし無効時はパネル背景を濃くして可読性を保つ */
+body.cubism-active:not(.compare) .panel {
+  background: rgba(20, 24, 30, 0.92);
 }
 #avatar-motion-frame-a, #avatar-motion-frame-b {
   will-change: opacity;

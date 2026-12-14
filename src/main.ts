@@ -1410,8 +1410,14 @@ async function main() {
   const tick = (now: number) => {
     const dtMs = lastTickMs ? Math.min(100, now - lastTickMs) : 16;
     lastTickMs = now;
-    if (!freeze && idleEl.checked) motion.update(now);
-    if (!freeze && motion.activeMotion() === null) {
+    // Cubism単独表示中は旧Live2D側が隠れて描画も止まっているので、
+    // パラメータ計算・手ポーズ適用も省く（音声解析と口パクだけ残す）。
+    const cubismSolo =
+      document.body.classList.contains("cubism-active") &&
+      !document.body.classList.contains("compare");
+    if (cubismSolo) armSm.seeded = false; // 復帰時に古い腕位置から跳ばない
+    if (!freeze && !cubismSolo && idleEl.checked) motion.update(now);
+    if (!freeze && !cubismSolo && motion.activeMotion() === null) {
       const tx = followEl.checked ? gazeX : 0;
       const ty = followEl.checked ? gazeY : 0;
       smX += (tx - smX) * 0.16;
@@ -1421,7 +1427,7 @@ async function main() {
         player.setParameter("ParamAngleY", smY * 18);
       }
     }
-    if (!freeze) {
+    if (!freeze && !cubismSolo) {
       if (motion.activeMotion() !== null) {
         armSm.seeded = false;
       } else {
@@ -1473,9 +1479,11 @@ async function main() {
     if (!voice.playing && !audioActive() && avatarMotions.isCubism()) {
       avatarMotions.setCubismMouth(0);
     }
-    for (const [id, v] of active) player.setParameter(id, v);
-    if (!freeze) applyHandPose();
-    if (freeze && pose && POSES[pose]) {
+    if (!cubismSolo) {
+      for (const [id, v] of active) player.setParameter(id, v);
+      if (!freeze) applyHandPose();
+    }
+    if (!cubismSolo && freeze && pose && POSES[pose]) {
       for (const [id, v] of Object.entries(POSES[pose])) player.setParameter(id, v);
     }
     requestAnimationFrame(tick);

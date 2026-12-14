@@ -26,6 +26,9 @@ MOTION_MAP = {
 # アバターのモーションプリセットID（avatar.json の motions 宣言と同名）。
 # ビューア側は model.motions に無い motion を avatarMotions.play() へ渡すため、
 # プリセットIDはそのままの文字列で送る。
+# 宣言にあるモーションIDは呼び出し側（main.py）が avatar.json から集めて
+# extra_motion_ids で渡すため、アバター追加時の手作業登録は不要。
+# ここの固定一覧は宣言が読めない場合のフォールバック。
 PRESET_MOTION_IDS = (
     "peace-chest",
     "point-front",
@@ -85,7 +88,33 @@ class UtteranceChunk:
     pose: str | None = None
 
 
-def parse_tags(raw: str) -> tuple[dict[str, str | None], str]:
+MOTION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def _motion_map(extra_motion_ids=None) -> dict[str, str]:
+    """固定辞書に、avatar.json 宣言由来のモーションIDを足した辞書。
+
+    宣言IDはそのままの文字列で送る（ビューア側 avatarMotions.play が
+    宣言と照合する）。不正なIDと既存キーの上書きはしない。
+    """
+    if not extra_motion_ids:
+        return MOTION_MAP
+    merged = dict(MOTION_MAP)
+    for mid in extra_motion_ids:
+        if isinstance(mid, str):
+            original = mid.strip()
+            # タグ側は小文字化して引くが、ビューアの宣言照合は
+            # 大文字小文字を区別するため、値は宣言の表記のまま送る
+            if MOTION_ID_RE.fullmatch(original):
+                merged.setdefault(original.lower(), original)
+    return merged
+
+
+def parse_tags(
+    raw: str, extra_motion_ids=None, *, motion_map=None
+) -> tuple[dict[str, str | None], str]:
+    if motion_map is None:
+        motion_map = _motion_map(extra_motion_ids)
     extracted: dict[str, str | None] = {
         "expression": None,
         "motion": None,
@@ -104,8 +133,8 @@ def parse_tags(raw: str) -> tuple[dict[str, str | None], str]:
                 k, v = low.split("=", 1)
                 if k in ("expr", "expression") and v in EXPRESSION_MAP:
                     extracted["expression"] = EXPRESSION_MAP[v]
-                elif k == "motion" and v in MOTION_MAP:
-                    extracted["motion"] = MOTION_MAP[v]
+                elif k == "motion" and v in motion_map:
+                    extracted["motion"] = motion_map[v]
                 elif k in ("handl", "hand_l") and v in HAND_MAP:
                     extracted["handL"] = HAND_MAP[v]
                 elif k in ("handr", "hand_r") and v in HAND_MAP:
@@ -116,8 +145,8 @@ def parse_tags(raw: str) -> tuple[dict[str, str | None], str]:
 
             if low in EXPRESSION_MAP:
                 extracted["expression"] = EXPRESSION_MAP[low]
-            elif low in MOTION_MAP:
-                extracted["motion"] = MOTION_MAP[low]
+            elif low in motion_map:
+                extracted["motion"] = motion_map[low]
             elif low in POSE_MAP:
                 extracted["pose"] = POSE_MAP[low]
             elif low in HAND_MAP:
@@ -225,7 +254,7 @@ def _split_sentences(body: str, max_chars: int = 42) -> list[str]:
 
 
 def _split_line_segments(
-    line: str,
+    line: str, motion_map=None
 ) -> list[tuple[dict[str, str | None], str]]:
     """1行をタグ出現位置で区切る。
 
@@ -247,7 +276,7 @@ def _split_line_segments(
         # Markdown リンク [text](url) はタグではない
         if line[m.end() : m.end() + 1] == "(":
             continue
-        tags, _ = parse_tags(m.group(0))
+        tags, _ = parse_tags(m.group(0), motion_map=motion_map)
         if all(v is None for v in tags.values()):
             continue
         before = line[pos : m.start()]
@@ -279,14 +308,18 @@ def build_utterances(
     default_handL: str | None = None,
     default_handR: str | None = None,
     default_pose: str | None = None,
+    extra_motion_ids=None,
 ) -> tuple[str, list[UtteranceChunk]]:
     display_lines: list[str] = []
     chunks: list[UtteranceChunk] = []
 
+    motion_map = _motion_map(extra_motion_ids)
     # API引数で直接渡された motion もタグと同じ辞書で正規化する
     # （nod -> Nod 等）。辞書に無いIDは将来のプリセット用にそのまま通す。
     if default_motion:
-        default_motion = MOTION_MAP.get(default_motion.strip().lower(), default_motion)
+        default_motion = motion_map.get(
+            default_motion.strip().lower(), default_motion
+        )
 
     for line in [ln.strip() for ln in raw_text.splitlines() if ln.strip()]:
         disp = strip_tags_keep_markdown(line)
@@ -300,7 +333,7 @@ def build_utterances(
         # 区切りを跨いで文を合体させると、後の文のモーションが
         # 音声の文タイミングと合わなくなる。
         line_chunk_idx = 0
-        for tags, segment in _split_line_segments(line):
+        for tags, segment in _split_line_segments(line, motion_map):
             speech_body = sanitize_for_speech(strip_tags_keep_markdown(segment))
             if not speech_body:
                 continue

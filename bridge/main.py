@@ -498,7 +498,11 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
         await broker.broadcast("status", {"state": "idle"})
         raise HTTPException(status_code=502, detail=reply.error or "Muse error")
 
-    display_text, chunks = build_utterances(reply.text, tts_mode=ch.tts_mode)
+    display_text, chunks = build_utterances(
+        reply.text,
+        tts_mode=ch.tts_mode,
+        extra_motion_ids=avatar_store.declared_motion_ids(),
+    )
     await broker.broadcast(
         "subtitle",
         {"turn_id": turn_id, "role": "muse", "channel": ch.id, "text": display_text},
@@ -865,6 +869,7 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
         default_handL=req.handL,
         default_handR=req.handR,
         default_pose=req.pose,
+        extra_motion_ids=avatar_store.declared_motion_ids(),
     )
     # 音声ミラー等の自発発話直後に自立モードが重ならないよう沈黙を数え直す
     jiritsu.note_user_activity(time.monotonic())
