@@ -349,12 +349,12 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
       }
     } finally {
       drainingQueue = false;
-      if (myEpoch === queueEpoch && playedAny) {
+      if (myEpoch === queueEpoch && playedAny && !embedPhone) {
         // 再生キュー消化完了をブリッジへ軽量通知（fire-and-forget、失敗は無視）
         void apiFetch("/api/playback_finished", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ client: embedPhone ? "phone" : "pc" }),
+          body: JSON.stringify({ client: "pc" }),
         }).catch(() => {});
       }
       if (myEpoch === queueEpoch && currentStatus !== "thinking") {

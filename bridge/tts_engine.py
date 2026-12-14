@@ -138,7 +138,10 @@ class MioTTSEngine:
         await self.force_kill_all()
 
     async def _unload_locked(self) -> None:
-        """self._lock保持中専用の終了処理（再取得によるデッドロック回避）。"""
+        """self._lock保持中専用の終了処理（再取得によるデッドロック回避）。
+
+        冪等: 全プロセス/ログfhがNoneの状態で呼ばれても無害（何もしない）。
+        """
         for proc in (self._miotts_proc, self._llama_proc, self._voicevox_proc):
             if proc is not None and proc.poll() is None:
                 _kill_pid_tree(proc.pid)
@@ -167,7 +170,17 @@ class MioTTSEngine:
         # 無差別killは無関係なアプリを巻き込むため行わない。
         # ロック保持中に呼ばれる経路は無いため取得して排他する
         # （内部処理は_unload_locked経由で再取得しない）。
+        # 冪等: 既に全プロセス/ログfhがNoneなら即returnする。
         async with self._lock:
+            if (
+                self._miotts_proc is None
+                and self._llama_proc is None
+                and self._voicevox_proc is None
+                and self._miotts_log_fh is None
+                and self._llama_log_fh is None
+                and self._voicevox_log_fh is None
+            ):
+                return
             await self._unload_locked()
 
     async def check_idle_unload(self) -> None:
@@ -220,7 +233,7 @@ class MioTTSEngine:
                 )
                 try:
                     await self._wait_http(f"http://127.0.0.1:{self.cfg.llama_port}/health", timeout_sec=60)
-                except Exception:
+                except BaseException:
                     # 起動失敗した自前プロセスを孤児化させない
                     if self._llama_proc is not None and self._llama_proc.poll() is None:
                         _kill_pid_tree(self._llama_proc.pid)
@@ -256,7 +269,7 @@ class MioTTSEngine:
                 )
                 try:
                     await self._wait_http(f"http://127.0.0.1:{self.cfg.miotts_port}/docs", timeout_sec=90)
-                except Exception:
+                except BaseException:
                     # 起動失敗した自前プロセスを孤児化させない。
                     # 前段で今回起動したllamaも併せて落とし、再試行時に
                     # ポートを開けたまま中途半端な状態を残さない。
@@ -320,7 +333,7 @@ class MioTTSEngine:
             await self._wait_http(
                 f"http://127.0.0.1:{self.cfg.voicevox_port}/version", timeout_sec=90
             )
-        except Exception:
+        except BaseException:
             # 起動失敗した自前プロセスを孤児化させない
             if self._voicevox_proc is not None and self._voicevox_proc.poll() is None:
                 _kill_pid_tree(self._voicevox_proc.pid)

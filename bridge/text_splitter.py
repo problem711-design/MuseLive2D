@@ -348,9 +348,13 @@ def _split_sentences(body: str, max_chars: int = 42) -> list[str]:
 def _shorten_first_sentences(sentences: list[str]) -> list[str]:
     """返答の先頭チャンクだけを短く切る（TTFA短縮）。
 
-    18〜25字の範囲で句点・読点を優先し、なければ25字で切る。
+    18〜25字の範囲で句点・読点を優先する。無ければ探索を12〜32字へ
+    広げて読点を探し、それでも無ければ文字種境界（ひらがな/カタカナ/
+    漢字/英数）の切替位置のうち25字に最も近い位置で切る。境界も
+    無ければ語中の強制分割はせず切らずにそのまま返す。
     数文字だけの断片を作らないよう、残りが短すぎる場合は
-    次の文と結合するか、切らずにそのまま返す。
+    結合後42字 following 以下なら次の文と結合し、超える場合は
+    結合せずremainderを単独チャンクとして残す。
     """
     if not sentences:
         return sentences
@@ -369,11 +373,41 @@ def _shorten_first_sentences(sentences: list[str]) -> list[str]:
         if candidates:
             cut = candidates[-1]
     if cut is None:
-        cut = 25
+        candidates = [
+            i + 1 for i, ch in enumerate(first) if 12 <= i + 1 <= 32 and ch in "、，,"
+        ]
+        if candidates:
+            cut = min(candidates, key=lambda c: (abs(c - 25), -c))
+    if cut is None:
+        def _char_type(ch: str) -> str | None:
+            o = ord(ch)
+            if 0x3040 <= o <= 0x309F:
+                return "hiragana"
+            if 0x30A0 <= o <= 0x30FF:
+                return "katakana"
+            if 0x3400 <= o <= 0x9FFF or 0xF900 <= o <= 0xFAFF:
+                return "kanji"
+            if ch.isascii() and ch.isalnum():
+                return "alnum"
+            return None
+
+        boundaries = [
+            i
+            for i in range(12, min(32, len(first) - 1) + 1)
+            if _char_type(first[i - 1]) is not None
+            and _char_type(first[i]) is not None
+            and _char_type(first[i - 1]) != _char_type(first[i])
+        ]
+        if not boundaries:
+            return sentences
+        cut = min(boundaries, key=lambda c: (abs(c - 25), -c))
     remainder = first[cut:].strip()
     if not remainder or len(remainder) < 10:
         if len(sentences) > 1 and remainder:
-            return [first[:cut], remainder + sentences[1], *sentences[2:]]
+            combined = remainder + sentences[1]
+            if len(combined) <= 42:
+                return [first[:cut], combined, *sentences[2:]]
+            return [first[:cut], remainder, *sentences[1:]]
         return sentences
     return [first[:cut], remainder, *sentences[1:]]
 
@@ -463,11 +497,7 @@ def build_utterances(
         inside_code_block = in_fenced_block or is_fence_delim
         if is_fence_delim and line.count("```") % 2 == 1:
             in_fenced_block = not in_fenced_block
-        disp = (
-            line
-            if inside_code_block
-            else strip_tags_keep_markdown(line, motion_map, expression_map)
-        )
+        disp = strip_tags_keep_markdown(line, motion_map, expression_map)
         if disp:
             display_lines.append(disp)
 
@@ -486,9 +516,7 @@ def build_utterances(
             line, motion_map, expression_map, in_fenced_block=inside_code_block
         ):
             speech_body = sanitize_for_speech(
-                segment
-                if inside_code_block
-                else strip_tags_keep_markdown(segment, motion_map, expression_map)
+                strip_tags_keep_markdown(segment, motion_map, expression_map)
             )
             if not speech_body:
                 continue

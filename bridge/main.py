@@ -236,6 +236,16 @@ class Broker:
                 else data
             )
             replay.append((event_id, event, payload))
+        last_stop_idx = -1
+        for idx, (_event_id, _event, _payload) in enumerate(replay):
+            if _event == "stop":
+                last_stop_idx = idx
+        if last_stop_idx > 0:
+            replay = [
+                item
+                for idx, item in enumerate(replay)
+                if idx >= last_stop_idx or item[1] != "speak"
+            ]
         return replay
 
     def is_speaking(self) -> bool:
@@ -771,12 +781,17 @@ async def _handle_playback_finished() -> dict[str, Any]:
     # 通知が来ない場合は従来の推定時刻のまま（フォールバックとして残す）。
     now = time.monotonic()
     try:
-        broker.speaking_until = min(broker.speaking_until, now)
+        _tts_busy = bool(broker.tts_active or not broker.tts_queue.empty())
     except Exception:
+        _tts_busy = False
+    if not _tts_busy:
         try:
-            broker.speaking_until = now
+            broker.speaking_until = min(broker.speaking_until, now)
         except Exception:
-            pass
+            try:
+                broker.speaking_until = now
+            except Exception:
+                pass
     await broker.broadcast("playback_finished", {})
     return {"ok": True}
 
@@ -830,49 +845,6 @@ def _mask_token_in_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: _mask_token_in_value(v) for k, v in value.items()}
     return value
-
-
-# _TokenRedactor: record.args は件数・型を保ったまま各要素をマスクする。
-# args=() 化すると uvicorn AccessFormatter（argsの要素数前提）と不整合になるため、
-# msg側も併せてマスクしつつ、書式指定子（%s等）は壊さない。
-if "_TokenRedactor" in globals():
-
-    def _token_redactor_filter(self, record):  # type: ignore[no-untyped-def]
-        try:
-            if isinstance(record.msg, str):
-                record.msg = _mask_token_in_text(record.msg)
-            if record.args:
-                record.args = _mask_token_in_value(record.args)
-        except Exception:
-            pass
-        return True
-
-    _TokenRedactor.filter = _token_redactor_filter  # type: ignore[method-assign]
-
-
-# shutdown時の tts.force_kill_all() 重複呼び出し対策:
-# tts.close() 内部でも force_kill_all() を呼ぶため、連続する重複呼び出しは1回に抑える。
-# 次に ensure_ready() が呼ばれたら再度呼び出し可能に戻す。
-try:
-    _orig_force_kill_all = tts.force_kill_all
-    _force_kill_state: dict[str, bool] = {"done": False}
-
-    def _force_kill_all_once(*args: Any, **kwargs: Any) -> Any:
-        if _force_kill_state["done"]:
-            return None
-        _force_kill_state["done"] = True
-        return _orig_force_kill_all(*args, **kwargs)
-
-    tts.force_kill_all = _force_kill_all_once  # type: ignore[method-assign]
-    _orig_ensure_ready = tts.ensure_ready
-
-    async def _ensure_ready_reset(*args: Any, **kwargs: Any) -> Any:
-        _force_kill_state["done"] = False
-        return await _orig_ensure_ready(*args, **kwargs)
-
-    tts.ensure_ready = _ensure_ready_reset  # type: ignore[method-assign]
-except Exception:
-    pass
 
 
 @asynccontextmanager
@@ -1494,15 +1466,12 @@ async def serve_all() -> None:
     class _TokenRedactor(_logging.Filter):
         def filter(self, record):  # type: ignore[override]
             try:
-                _msg = record.getMessage()
+                if isinstance(record.msg, str):
+                    record.msg = _mask_token_in_text(record.msg)
+                if record.args:
+                    record.args = _mask_token_in_value(record.args)
             except Exception:
-                return True
-            _redacted = _re.sub(
-                r"([?&]token=)[^&\s\"']*", r"\g<1>***", _msg
-            )
-            if _redacted != _msg:
-                record.msg = _redacted
-                record.args = ()
+                pass
             return True
 
     _logging.getLogger("uvicorn.access").addFilter(_TokenRedactor())
