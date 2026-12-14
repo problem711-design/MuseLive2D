@@ -9,7 +9,44 @@
 トークンは初回起動時に `bridge/secrets.json` へ自動生成されます。
 前提環境: Node.js / uv / WSL2（musegadget）/ MioTTS / Tailscale。
 
+## ボイスとロール（全チャット共通）
+
+ロール（キャラ・口調）はチャット別ではなく**ボイス別**に決まる
+（先輩決定 2026-12-14）。どのチャットでも、現在選択中のボイスに
+合わせて口調を切り替える。
+
+- 女ボイス（`muse`）選択時: 後輩キャラの女性口調（語尾だけ女性寄り）。
+  どのチャットでも同じ。
+- 男ボイス（`muse-male`）選択時: 同じ後輩キャラの男性口調。
+  どのチャットでも同じ。
+- 登録ボイスはプリセットごとに `role`（id / version / label /
+  address_user / tone）を持てる。表示は「女性ボイス（後輩）」形式。
+  role無し・不正なroleは既定ロール（後輩）に落ちる。
+  再登録で role を省略すると既存の role を引き継ぐ
+  （変えたい場合は role を明示する）。
+
+### 現在ロールの照会手順（Muse側・全チャット共通）
+
+返答前に、ブリッジの muse 向け経路で現在ボイス／ロールを確認し、
+口調を合わせる。
+
+- `GET /api/voice`（museポート 8766、Tailscale Serve 経由、
+  Bearer は muse_token）→
+  `{"current": "<preset id>", "presets": [...], "role": {...全文...}}`
+- `current` が `muse` なら女性口調、`muse-male` なら男性口調。
+  `role.id` / `role.version` が前回と変わっていたら `role.tone` を
+  読み直す。変わっていなければ前回の口調のままでよい。
+- 照会できない場合（ブリッジ停止中等）は、直近に確認できた口調を
+  維持する（勝手に切り替えない）。
+- 音声窓口チャットへは、ブリッジが発話ごとに
+  `[voice-role: <role id> v<version> preset=<preset id>]` を添付する。
+  これが付いている場合は照会の代わりにこの行で判断してよい。
+- スマホ向け `GET /api/voice`（phoneポート）とスマホへの
+  `voice_changed` イベントでは、role は id / version / label のみに
+  絞られる（tone 等の指示文は表示側に渡さない）。
+
 ---
+
 # Live2D風アバター ビューア（第1段階）
 
 検証済みの12レイヤーPNGを Iki（@ikijs/engine 0.14.0 / @ikijs/format 0.14.0）で自動リグした

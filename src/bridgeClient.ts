@@ -32,6 +32,22 @@ interface ChannelItem {
 interface PresetItem {
   id: string;
   label: string;
+  role?: {
+    id: string;
+    version?: number;
+    label?: string;
+    address_user?: string;
+    tone?: string;
+  } | null;
+}
+
+// 「女性ボイス (Muse)（後輩）」形式。label自体は変えず表示側で組み立てる。
+function presetDisplayLabel(p: PresetItem): string {
+  const roleLabel = p.role?.label?.trim();
+  if (roleLabel && !p.label.includes(`（${roleLabel}）`)) {
+    return `${p.label}（${roleLabel}）`;
+  }
+  return p.label;
 }
 
 interface SpeechRecognitionAlternativeLike {
@@ -91,6 +107,9 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
   const channelSel = document.getElementById("chat-channel") as HTMLSelectElement;
   const voiceSel = document.getElementById("chat-voice") as HTMLSelectElement;
   const routeSel = document.getElementById("chat-route") as HTMLSelectElement;
+  const jiritsuEnabledEl = document.getElementById("jiritsu-enabled") as HTMLInputElement | null;
+  const jiritsuIntervalEl = document.getElementById("jiritsu-interval") as HTMLSelectElement | null;
+  const jiritsuStatusEl = document.getElementById("jiritsu-status") as HTMLElement | null;
   const stopBtn = document.getElementById("chat-stop") as HTMLButtonElement;
   const hudShutdownBtn = document.getElementById("hud-shutdown-btn") as HTMLButtonElement | null;
   const chatShutdownBtn = document.getElementById("chat-shutdown") as HTMLButtonElement | null;
@@ -202,6 +221,99 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
     return fetch(path, { ...init, headers });
   }
 
+  // ---- 自立モード（状態の正本はブリッジ。SSE jiritsu_changed で同期） ----
+  interface JiritsuState {
+    enabled: boolean;
+    interval_min: number;
+    hourly_cap: number;
+    fires_last_hour: number;
+    in_flight: boolean;
+    next_due_in_sec: number | null;
+    // 抑制中で次回時刻が読めない場合の理由（thinking/muted等）
+    next_due_blocked_reason?: string | null;
+  }
+  let jiritsuState: JiritsuState | null = null;
+  let jiritsuReceivedAtMs = 0;
+
+  function renderJiritsu() {
+    if (!jiritsuEnabledEl || !jiritsuIntervalEl || !jiritsuStatusEl) return;
+    // スマホ埋め込みではパネル自体が隠れるが、念のため操作不可にする
+    jiritsuEnabledEl.disabled = embedPhone || !jiritsuState;
+    jiritsuIntervalEl.disabled = embedPhone || !jiritsuState;
+    if (!jiritsuState) {
+      jiritsuStatusEl.textContent = "自立モード: ブリッジ未接続";
+      return;
+    }
+    jiritsuEnabledEl.checked = jiritsuState.enabled;
+    jiritsuIntervalEl.value = String(jiritsuState.interval_min);
+    if (!jiritsuState.enabled) {
+      jiritsuStatusEl.textContent =
+        `自立モード: オフ（間隔${jiritsuState.interval_min}分・上限${jiritsuState.hourly_cap}回/時間）`;
+    } else if (jiritsuState.in_flight) {
+      jiritsuStatusEl.textContent = "自立モード: 発話を考え中…";
+    } else {
+      const dueSec =
+        jiritsuState.next_due_in_sec === null
+          ? null
+          : Math.max(
+              0,
+              jiritsuState.next_due_in_sec - (Date.now() - jiritsuReceivedAtMs) / 1000,
+            );
+      const blockedText: Record<string, string> = {
+        thinking: "・会話中は待機",
+        speaking: "・再生中は待機",
+        muted: "・ミュート中は待機",
+        no_client: "・接続待ち",
+        hourly_cap: "・1時間上限中",
+      };
+      const dueText =
+        dueSec === null
+          ? (blockedText[jiritsuState.next_due_blocked_reason ?? ""] ?? "")
+          : `・次回まで約${Math.ceil(dueSec / 60)}分${
+              jiritsuState.next_due_blocked_reason === "hourly_cap"
+                ? "（1時間上限）"
+                : ""
+            }`;
+      jiritsuStatusEl.textContent =
+        `自立モード: オン${dueText}・直近1時間 ${jiritsuState.fires_last_hour}/${jiritsuState.hourly_cap}回`;
+    }
+  }
+
+  function applyJiritsu(data: JiritsuState) {
+    jiritsuState = data;
+    jiritsuReceivedAtMs = Date.now();
+    renderJiritsu();
+  }
+
+  async function postJiritsu(body: { enabled?: boolean; interval_min?: number }) {
+    try {
+      const r = await apiFetch("/api/jiritsu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (r.ok) {
+        applyJiritsu((await r.json()) as JiritsuState);
+      } else {
+        appendLog("system", `自立モード設定エラー (${r.status})`);
+        renderJiritsu();
+      }
+    } catch {
+      appendLog("system", "自立モード設定に失敗しました（ブリッジ未接続）");
+      renderJiritsu();
+    }
+  }
+
+  jiritsuEnabledEl?.addEventListener("change", () => {
+    void postJiritsu({ enabled: jiritsuEnabledEl.checked });
+  });
+  jiritsuIntervalEl?.addEventListener("change", () => {
+    void postJiritsu({ interval_min: Number(jiritsuIntervalEl.value) });
+  });
+  // 次回までの残り分表示をゆるく更新する
+  window.setInterval(renderJiritsu, 30_000);
+  renderJiritsu();
+
   async function drainSpeakQueue() {
     if (drainingQueue) return;
     drainingQueue = true;
@@ -233,11 +345,15 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
 
   async function loadMetadata() {
     try {
-      const [chRes, vRes, rRes] = await Promise.all([
+      const [chRes, vRes, rRes, jRes] = await Promise.all([
         apiFetch("/api/channels"),
         apiFetch("/api/voice"),
         apiFetch("/api/route"),
+        apiFetch("/api/jiritsu"),
       ]);
+      if (jRes.ok) {
+        applyJiritsu((await jRes.json()) as JiritsuState);
+      }
       if (chRes.ok) {
         const data = (await chRes.json()) as { default: string; channels: ChannelItem[] };
         channelSel.replaceChildren();
@@ -255,7 +371,7 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
         for (const p of data.presets) {
           const opt = document.createElement("option");
           opt.value = p.id;
-          opt.textContent = p.label;
+          opt.textContent = presetDisplayLabel(p);
           voiceSel.appendChild(opt);
         }
         voiceSel.value = data.current;
@@ -508,12 +624,17 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
         for (const preset of data.presets) {
           const opt = document.createElement("option");
           opt.value = preset.id;
-          opt.textContent = preset.label;
+          opt.textContent = presetDisplayLabel(preset);
           voiceSel.appendChild(opt);
         }
       }
       voiceSel.value = data.current;
       updateBadge();
+    });
+
+    es.addEventListener("jiritsu_changed", (ev) => {
+      markEventReceived();
+      applyJiritsu(JSON.parse((ev as MessageEvent).data) as JiritsuState);
     });
 
     es.addEventListener("avatar_changed", (ev) => {

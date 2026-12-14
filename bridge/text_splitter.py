@@ -23,6 +23,23 @@ MOTION_MAP = {
     "droop": "Droop",
 }
 
+# アバターのモーションプリセットID（avatar.json の motions 宣言と同名）。
+# ビューア側は model.motions に無い motion を avatarMotions.play() へ渡すため、
+# プリセットIDはそのままの文字列で送る。
+PRESET_MOTION_IDS = (
+    "peace-chest",
+    "point-front",
+    "thumbs-up",
+    "thinking",
+    "clasped",
+    "guts",
+    "wave",
+    "double-peace",
+    "salute",
+    "stretch",
+)
+MOTION_MAP.update({preset_id: preset_id for preset_id in PRESET_MOTION_IDS})
+
 HAND_MAP = {
     "point": "point",
     "fist": "fist",
@@ -219,6 +236,11 @@ def build_utterances(
     display_lines: list[str] = []
     chunks: list[UtteranceChunk] = []
 
+    # API引数で直接渡された motion もタグと同じ辞書で正規化する
+    # （nod -> Nod 等）。辞書に無いIDは将来のプリセット用にそのまま通す。
+    if default_motion:
+        default_motion = MOTION_MAP.get(default_motion.strip().lower(), default_motion)
+
     for line in [ln.strip() for ln in raw_text.splitlines() if ln.strip()]:
         tags, _ = parse_tags(line)
         disp = strip_tags_keep_markdown(line)
@@ -242,7 +264,7 @@ def build_utterances(
                     display_text=disp if idx == 0 else sent,
                     speech_text=sent,
                     expression=tags["expression"] or (default_expression if idx == 0 else None),
-                    motion=tags["motion"] if idx == 0 else (default_motion if idx == 0 else None),
+                    motion=tags["motion"] or (default_motion if idx == 0 else None),
                     handL=tags["handL"] or (default_handL if idx == 0 else None),
                     handR=tags["handR"] or (default_handR if idx == 0 else None),
                     pose=tags["pose"] or (default_pose if idx == 0 else None),

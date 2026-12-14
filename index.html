@@ -24,6 +24,138 @@
   </head>
   <body>
     <div id="app">
+      <!-- 格納庫風背景（PCビューア用。embed=phone時はCSSで消して透明にする） -->
+      <div id="hangar-bg" aria-hidden="true">
+        <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" focusable="false">
+          <defs>
+            <linearGradient id="hg-wall" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#10151d" />
+              <stop offset="0.55" stop-color="#0d1117" />
+              <stop offset="1" stop-color="#0a0e13" />
+            </linearGradient>
+            <linearGradient id="hg-cold" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#274b6b" />
+              <stop offset="0.5" stop-color="#16304a" />
+              <stop offset="1" stop-color="#0d1c2c" />
+            </linearGradient>
+            <linearGradient id="hg-metal" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#2a333f" />
+              <stop offset="1" stop-color="#171e27" />
+            </linearGradient>
+          </defs>
+
+          <rect width="1600" height="900" fill="url(#hg-wall)" />
+
+          <!-- 奥壁パネルの継ぎ目 -->
+          <g stroke="#1b2430" stroke-width="2" opacity="0.7">
+            <path d="M200 0V900M400 0V900M600 0V900M800 0V900M1000 0V900M1200 0V900M1400 0V900" />
+            <path d="M0 300H1600M0 600H1600" opacity="0.5" />
+          </g>
+
+          <!-- 奥の青い冷光開口（格納庫扉） -->
+          <g>
+            <rect x="548" y="132" width="504" height="612" rx="10" fill="url(#hg-cold)" opacity="0.72" />
+            <ellipse cx="800" cy="210" rx="300" ry="150" fill="#5b8ab5" opacity="0.16" />
+            <rect x="548" y="132" width="504" height="612" rx="10" fill="none" stroke="#33506e" stroke-width="3" />
+            <path d="M800 132V744" stroke="#0a1622" stroke-width="6" />
+            <g stroke="#0e2236" stroke-width="4" opacity="0.65">
+              <path d="M548 234H1052M548 336H1052M548 438H1052M548 540H1052M548 642H1052" />
+            </g>
+            <rect x="548" y="132" width="504" height="26" fill="#3d6a94" opacity="0.35" />
+          </g>
+
+          <!-- 天井配管ダクト -->
+          <g>
+            <rect x="0" y="24" width="1600" height="30" fill="url(#hg-metal)" />
+            <rect x="0" y="24" width="1600" height="5" fill="#3a4656" opacity="0.8" />
+            <g stroke="#12181f" stroke-width="4">
+              <path d="M160 24V54M360 24V54M560 24V54M760 24V54M960 24V54M1160 24V54M1360 24V54" />
+            </g>
+            <rect x="0" y="104" width="1600" height="16" fill="#1a222d" />
+            <rect x="0" y="104" width="1600" height="3" fill="#2e3a48" />
+            <rect x="414" y="54" width="20" height="120" fill="#1a222d" />
+            <rect x="1172" y="54" width="20" height="96" fill="#1a222d" />
+          </g>
+
+          <!-- クレーン梁・トロリ・吊りフック -->
+          <g>
+            <rect x="0" y="66" width="1600" height="14" fill="#232d39" />
+            <rect x="0" y="80" width="1600" height="4" fill="#0f141b" />
+            <rect x="1046" y="58" width="72" height="40" rx="4" fill="#2b3644" stroke="#12181f" stroke-width="2" />
+            <circle cx="1062" cy="88" r="7" fill="#12181f" />
+            <circle cx="1102" cy="88" r="7" fill="#12181f" />
+            <path d="M1082 98V292" stroke="#39465a" stroke-width="4" />
+            <rect x="1066" y="292" width="32" height="26" rx="3" fill="#2b3644" stroke="#12181f" stroke-width="2" />
+            <path d="M1082 318v18c0 22-30 24-30 2 0-10 6-16 14-18" fill="none" stroke="#46566c" stroke-width="9" stroke-linecap="round" />
+            <circle cx="1082" cy="70" r="4" fill="#ff7a1a" />
+          </g>
+
+          <!-- 左足場（鉄骨＋Xブレース＋黄橙手すり） -->
+          <g stroke-linecap="round">
+            <g stroke="#333f4f" stroke-width="10">
+              <path d="M64 150V744M196 150V744M328 150V744" />
+            </g>
+            <g stroke="#26313f" stroke-width="7">
+              <path d="M64 318L196 512M196 318L64 512M196 318L328 512M328 318L196 512" />
+              <path d="M64 540L196 730M196 540L64 730M196 540L328 730M328 540L196 730" />
+            </g>
+            <g fill="#1d2632">
+              <rect x="40" y="306" width="312" height="14" />
+              <rect x="40" y="528" width="312" height="14" />
+            </g>
+            <g stroke="#c47a24" stroke-width="6">
+              <path d="M44 232H348M44 268H348M44 490H348" />
+            </g>
+            <g stroke="#8a5a1e" stroke-width="5">
+              <path d="M64 268V306M196 268V306M328 268V306M64 490V528M196 490V528M328 490V528" />
+            </g>
+            <rect x="84" y="560" width="52" height="72" rx="4" fill="#1a232f" stroke="#2c3949" stroke-width="2" />
+            <circle cx="98" cy="578" r="4" fill="#2dd4bf" />
+            <circle cx="114" cy="578" r="4" fill="#ff7a1a" />
+            <path d="M94 600H126M94 614H126" stroke="#2c3949" stroke-width="4" />
+          </g>
+
+          <!-- 右足場（鏡像） -->
+          <g stroke-linecap="round">
+            <g stroke="#333f4f" stroke-width="10">
+              <path d="M1536 150V744M1404 150V744M1272 150V744" />
+            </g>
+            <g stroke="#26313f" stroke-width="7">
+              <path d="M1536 318L1404 512M1404 318L1536 512M1404 318L1272 512M1272 318L1404 512" />
+              <path d="M1536 540L1404 730M1404 540L1536 730M1404 540L1272 730M1272 540L1404 730" />
+            </g>
+            <g fill="#1d2632">
+              <rect x="1248" y="306" width="312" height="14" />
+              <rect x="1248" y="528" width="312" height="14" />
+            </g>
+            <g stroke="#c47a24" stroke-width="6">
+              <path d="M1252 232H1556M1252 268H1556M1252 490H1556" />
+            </g>
+            <g stroke="#8a5a1e" stroke-width="5">
+              <path d="M1536 268V306M1404 268V306M1272 268V306M1536 490V528M1404 490V528M1272 490V528" />
+            </g>
+            <rect x="1464" y="560" width="52" height="72" rx="4" fill="#1a232f" stroke="#2c3949" stroke-width="2" />
+            <circle cx="1478" cy="578" r="4" fill="#2dd4bf" />
+            <circle cx="1494" cy="578" r="4" fill="#2dd4bf" opacity="0.45" />
+            <path d="M1474 600H1506M1474 614H1506" stroke="#2c3949" stroke-width="4" />
+          </g>
+
+          <!-- 橙ランプの芯（滲みはCSS側） -->
+          <g fill="#ffb066">
+            <circle cx="288" cy="198" r="7" />
+            <circle cx="1312" cy="162" r="7" />
+            <circle cx="608" cy="90" r="6" />
+            <circle cx="1024" cy="270" r="6" />
+            <circle cx="196" cy="452" r="5" />
+          </g>
+          <g stroke="#39465a" stroke-width="4">
+            <path d="M288 120V191M1312 120V155M608 54V84M1024 120V264M196 320V447" />
+          </g>
+        </svg>
+        <div class="hangar-lamps"></div>
+        <div class="hangar-floor"></div>
+        <div class="hangar-steam"></div>
+      </div>
       <canvas id="stage"></canvas>
       <div id="avatar-motion-overlay" class="hidden">
         <img id="avatar-motion-base" alt="" />
@@ -47,6 +179,23 @@
           <span>背景</span>
           <button id="bg-toggle" type="button">暗 / 明 切替</button>
         </div>
+
+        <h2>自立モード</h2>
+        <label class="row check">
+          <input type="checkbox" id="jiritsu-enabled" />
+          <span>沈黙が続いたら自分から話す</span>
+        </label>
+        <div class="row">
+          <span>間隔</span>
+          <select id="jiritsu-interval" title="自立モードの発話間隔">
+            <option value="5">5分</option>
+            <option value="10" selected>10分</option>
+            <option value="15">15分</option>
+            <option value="30">30分</option>
+            <option value="60">60分</option>
+          </select>
+        </div>
+        <p id="jiritsu-status" class="status">自立モード: オフ</p>
 
         <h2>表情</h2>
         <div id="expressions" class="btn-grid"></div>

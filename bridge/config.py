@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import copy
 import json
+import re
 import secrets
 import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 BRIDGE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BRIDGE_DIR.parent
@@ -18,6 +21,132 @@ VOICES_DIR = BRIDGE_DIR / "voices"
 CUSTOM_VOICE_PRESETS_PATH = BRIDGE_DIR / "voice_presets.json"
 # config.json由来の組込みプリセットid（load時に確定、削除不可判定用）
 BUILTIN_VOICE_IDS: set[str] = set()
+
+# Voiceプリセットに紐づくロール（キャラ）の既定値。
+# roleが無いプリセットはこのロールで喋る（ROLE-PACK下書きのkouhai）。
+DEFAULT_ROLE: dict[str, Any] = {
+    "id": "kouhai",
+    "version": 1,
+    "label": "後輩",
+    "address_user": "先輩",
+    "tone": "ニヒルで口が悪い。長い付き合いで平気で文句を言うが、上司だとは思っている部下。タメ口。",
+}
+
+ROLE_ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+ROLE_LABEL_MAX = 32
+ROLE_ADDRESS_MAX = 32
+ROLE_TONE_MAX = 300
+
+
+def validate_role(raw: Any) -> dict[str, Any] | None:
+    """登録API・保存ファイル由来のroleを検証して正規化する。
+
+    Noneは「ロール無し」としてそのまま返す。不正な値はValueError。
+    未知のキーは落とす（将来の項目追加で古いブリッジが壊れないように）。
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("role must be an object")
+    role_id = raw.get("id")
+    if not isinstance(role_id, str) or not ROLE_ID_RE.fullmatch(role_id):
+        raise ValueError("role.id must be 1-32 chars of lowercase letters, digits, or hyphens")
+    version = raw.get("version", 1)
+    if isinstance(version, bool) or not isinstance(version, int) or not 1 <= version <= 9999:
+        raise ValueError("role.version must be an integer between 1 and 9999")
+    role: dict[str, Any] = {"id": role_id, "version": version}
+    for key, max_len in (
+        ("label", ROLE_LABEL_MAX),
+        ("address_user", ROLE_ADDRESS_MAX),
+        ("tone", ROLE_TONE_MAX),
+    ):
+        value = raw.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"role.{key} must be a string")
+        value = value.strip()
+        if len(value) > max_len:
+            raise ValueError(f"role.{key} must be at most {max_len} characters")
+        if value:
+            role[key] = value
+    return role
+
+
+def normalized_role_or_none(raw: Any) -> dict[str, Any] | None:
+    """roleを検証して正規化する。無し・不正なら None（既定ロール扱い）。
+
+    config.json / voice_presets.json の手編集や旧形式が混ざっても、
+    呼び出し側が role["id"] / role["version"] を安全に読める形だけを返す。
+    idに改行等が入ったroleはここで落ちるので、[voice-role:] 行への
+    注入にもならない。
+    """
+    try:
+        return validate_role(raw)
+    except ValueError:
+        return None
+
+
+def current_role(presets: list[dict[str, Any]], current_id: str) -> dict[str, Any]:
+    """現在のプリセットのロールを返す。無し・不正なら既定ロール（コピー）。
+
+    戻り値は常に検証済みの形（id / version 必須）であることを保証する。
+    """
+    for p in presets:
+        if p.get("id") == current_id:
+            role = normalized_role_or_none(p.get("role"))
+            if role is not None:
+                return role
+            break
+    return copy.deepcopy(DEFAULT_ROLE)
+
+
+def public_role(raw: Any) -> dict[str, Any] | None:
+    """スマホ等の表示専用クライアント向けに絞ったrole（id/version/labelのみ）。
+
+    tone / address_user は口調の指示文なので表示側には渡さない。
+    無し・不正なら None。
+    """
+    role = normalized_role_or_none(raw)
+    if role is None:
+        return None
+    public: dict[str, Any] = {"id": role["id"], "version": role["version"]}
+    if role.get("label"):
+        public["label"] = role["label"]
+    return public
+
+
+def voice_payload(
+    presets: list[dict[str, Any]], current_id: str, *, for_phone: bool = False
+) -> dict[str, Any]:
+    """GET/POST /api/voice と voice_changed イベントの応答本文。
+
+    local / muse 向けは role 全文（tone含む）、phone 向けは
+    id/version/label のみに絞る（表示に要るのは label だけ）。
+    入力の presets は書き換えない。
+    """
+    entries: list[dict[str, Any]] = []
+    for p in presets:
+        entry = copy.deepcopy(p)
+        if for_phone:
+            slim = public_role(entry.get("role"))
+            if slim is None:
+                entry.pop("role", None)
+            else:
+                entry["role"] = slim
+        else:
+            role = normalized_role_or_none(entry.get("role"))
+            if role is None:
+                entry.pop("role", None)
+            else:
+                entry["role"] = role
+        entries.append(entry)
+    role = current_role(presets, current_id)
+    return {
+        "current": current_id,
+        "presets": entries,
+        "role": public_role(role) if for_phone else role,
+    }
 
 
 @dataclass
@@ -54,10 +183,10 @@ class BridgeConfig:
     llama_port: int = 8000
     miotts_port: int = 8001
     default_voice_preset: str = "muse"
-    voice_presets: list[dict[str, str]] = field(
+    voice_presets: list[dict[str, Any]] = field(
         default_factory=lambda: [
-            {"id": "muse", "label": "女性ボイス (Muse)"},
-            {"id": "muse-male", "label": "男性ボイス (Muse)"},
+            {"id": "muse", "label": "女性ボイス (Muse)", "role": copy.deepcopy(DEFAULT_ROLE)},
+            {"id": "muse-male", "label": "男性ボイス (Muse)", "role": copy.deepcopy(DEFAULT_ROLE)},
         ]
     )
     tts_threads: int = 4
@@ -77,7 +206,7 @@ class BridgeSecrets:
     phone_token: str
 
 
-def load_custom_voice_presets() -> list[dict[str, str]]:
+def load_custom_voice_presets() -> list[dict[str, Any]]:
     if not CUSTOM_VOICE_PRESETS_PATH.exists():
         return []
     try:
@@ -86,14 +215,23 @@ def load_custom_voice_presets() -> list[dict[str, str]]:
         return []
     if not isinstance(data, list):
         return []
-    return [
-        {"id": str(p["id"]), "label": str(p["label"])}
-        for p in data
-        if isinstance(p, dict) and "id" in p and "label" in p
-    ]
+    presets: list[dict[str, Any]] = []
+    for p in data:
+        if not (isinstance(p, dict) and "id" in p and "label" in p):
+            continue
+        entry: dict[str, Any] = {"id": str(p["id"]), "label": str(p["label"])}
+        # 手編集ファイルの不正なroleは落として既定ロールにフォールバックさせる
+        try:
+            role = validate_role(p.get("role"))
+        except ValueError:
+            role = None
+        if role is not None:
+            entry["role"] = role
+        presets.append(entry)
+    return presets
 
 
-def save_custom_voice_presets(presets: list[dict[str, str]]) -> None:
+def save_custom_voice_presets(presets: list[dict[str, Any]]) -> None:
     CUSTOM_VOICE_PRESETS_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = CUSTOM_VOICE_PRESETS_PATH.with_name(CUSTOM_VOICE_PRESETS_PATH.name + ".tmp")
     tmp_path.write_text(
@@ -104,10 +242,10 @@ def save_custom_voice_presets(presets: list[dict[str, str]]) -> None:
 
 
 def merge_voice_presets(
-    base_presets: list[dict[str, str]], custom_presets: list[dict[str, str]]
-) -> list[dict[str, str]]:
+    base_presets: list[dict[str, Any]], custom_presets: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     custom_map = {p["id"]: p for p in custom_presets}
-    merged: list[dict[str, str]] = []
+    merged: list[dict[str, Any]] = []
     seen: set[str] = set()
     for p in base_presets:
         merged.append(custom_map.get(p["id"], p))
@@ -119,10 +257,39 @@ def merge_voice_presets(
     return merged
 
 
+def upsert_custom_voice_preset(
+    presets: list[dict[str, Any]], entry: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """登録プリセット一覧へ entry を追加/置換した新しい一覧を返す。
+
+    既存プリセットの再登録で role が省略された場合は、既存エントリの
+    role を引き継ぐ（WAVだけ差し替える再登録でロールが消えないように）。
+    role を変えたい場合は明示的に渡すこと。
+    """
+    merged = copy.deepcopy(entry)
+    if not merged.get("role"):
+        for p in presets:
+            if p["id"] == merged["id"] and p.get("role"):
+                merged["role"] = copy.deepcopy(p["role"])
+                break
+    return [p for p in presets if p["id"] != merged["id"]] + [merged]
+
+
 def refresh_voice_presets(cfg: BridgeConfig) -> None:
     """config.jsonは触らず、登録プリセットをcfgへ再マージする。"""
     base_only = [p for p in cfg.voice_presets if p["id"] in BUILTIN_VOICE_IDS]
     cfg.voice_presets = merge_voice_presets(base_only, load_custom_voice_presets())
+    # 組込み（config.json由来）含め全プリセットのroleを検証・正規化する。
+    # config.json実値は書き換えない。無し・不正なroleは既定ロールに落とす
+    # （組込みは明示的に補い、カスタム登録分はrole無し＝既定ロール扱いのまま）。
+    for p in cfg.voice_presets:
+        role = normalized_role_or_none(p.get("role"))
+        if role is not None:
+            p["role"] = role
+        elif p["id"] in BUILTIN_VOICE_IDS:
+            p["role"] = copy.deepcopy(DEFAULT_ROLE)
+        else:
+            p.pop("role", None)
 
 
 def load_or_create_config() -> BridgeConfig:

@@ -15,6 +15,7 @@ import uuid
 import wave
 from collections import deque
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,8 @@ from pydantic import BaseModel
 
 from config import (
     BUILTIN_VOICE_IDS,
+    current_role,
+    validate_role,
     DIST_DIR,
     PUBLIC_DIR,
     VOICES_DIR,
@@ -35,9 +38,12 @@ from config import (
     load_or_create_secrets,
     refresh_voice_presets,
     save_custom_voice_presets,
+    upsert_custom_voice_preset,
+    voice_payload,
 )
 from approval import ApprovalRegistry
 import avatars as avatar_store
+from jiritsu import JiritsuState, build_prompt as build_jiritsu_prompt
 from muse_client import MuseClient
 from router import AudioRouter, RouteMode
 from text_splitter import UtteranceChunk, build_utterances
@@ -51,6 +57,8 @@ muse = MuseClient(cfg)
 tts = MioTTSEngine(cfg)
 router = AudioRouter(heartbeat_timeout_sec=cfg.client_heartbeat_timeout_sec)
 approvals = ApprovalRegistry(log_path=Path(__file__).parent / "approval_log.jsonl")
+# 自立モード: 永続化しない（再起動でOFFに戻る＝安全側）。設計は JIRITSU.md
+jiritsu = JiritsuState()
 
 
 class TalkRequest(BaseModel):
@@ -71,6 +79,11 @@ class SpeakRequest(BaseModel):
 
 class RouteRequest(BaseModel):
     mode: RouteMode
+
+
+class JiritsuRequest(BaseModel):
+    enabled: bool | None = None
+    interval_min: int | None = None
 
 
 class VoiceRequest(BaseModel):
@@ -100,10 +113,27 @@ MAX_WAV_SECONDS = 30.0
 _voice_lock = asyncio.Lock()
 
 
+def _voice_payload(
+    current: str | None = None, *, for_phone: bool = False
+) -> dict[str, Any]:
+    cur = current or tts.current_preset_id
+    return voice_payload(cfg.voice_presets, cur, for_phone=for_phone)
+
+
+async def _broadcast_voice_changed(current: str | None = None) -> None:
+    # スマホ購読者にはroleを id/version/label のみに絞って送る
+    await broker.broadcast(
+        "voice_changed",
+        _voice_payload(current),
+        phone_data=_voice_payload(current, for_phone=True),
+    )
+
+
 class VoiceRegisterRequest(BaseModel):
     id: str
     label: str
     wav_base64: str
+    role: dict[str, Any] | None = None
 
 
 def _validate_voice_id(preset_id: str) -> str:
@@ -148,6 +178,9 @@ def _decode_and_validate_wav(wav_base64: str) -> bytes:
 
 class HeartbeatRequest(BaseModel):
     client: str = "phone"
+    # スマホ自己申告（自立モードのミュート中・再生中判定用）。旧アプリは送らない
+    muted: bool | None = None
+    playing: bool | None = None
 
 
 MAX_TTS_QUEUE_SIZE = 24
@@ -162,18 +195,40 @@ class Broker:
         self.recent_turns: deque[str] = deque(maxlen=100)
         self.worker_task: asyncio.Task[None] | None = None
         self.housekeep_task: asyncio.Task[None] | None = None
+        self.jiritsu_task: asyncio.Task[None] | None = None
+        # 自立モードの発火条件（思考中・再生中は送らない）判定用
+        self.thinking_count = 0
+        self.tts_active = False
+        self.speaking_until = 0.0
 
-    async def broadcast(self, event: str, data: dict[str, Any]) -> None:
-        for q in list(self.subscribers.keys()):
+    def is_speaking(self) -> bool:
+        return (
+            self.tts_active
+            or not self.tts_queue.empty()
+            or time.monotonic() < self.speaking_until
+        )
+
+    async def broadcast(
+        self,
+        event: str,
+        data: dict[str, Any],
+        phone_data: dict[str, Any] | None = None,
+    ) -> None:
+        for q, client_name in list(self.subscribers.items()):
+            payload = (
+                phone_data
+                if phone_data is not None and client_name == "phone"
+                else data
+            )
             try:
-                q.put_nowait((event, data))
+                q.put_nowait((event, payload))
             except asyncio.QueueFull:
                 # 購読者をここで除去するとpresenceのカウントとずれるため、
                 # 除去はせず最古のイベントを捨てて最新を入れる。切断処理は
                 # ストリーム側のfinallyに一本化する。
                 try:
                     q.get_nowait()
-                    q.put_nowait((event, data))
+                    q.put_nowait((event, payload))
                 except (asyncio.QueueEmpty, asyncio.QueueFull):
                     pass
 
@@ -199,6 +254,7 @@ class Broker:
 
     async def stop_all(self) -> None:
         self.generation_id += 1
+        self.speaking_until = 0.0
         while not self.tts_queue.empty():
             try:
                 self.tts_queue.get_nowait()
@@ -218,6 +274,7 @@ class Broker:
     async def tts_worker(self) -> None:
         while True:
             gen, chunk, enqueued_at = await self.tts_queue.get()
+            self.tts_active = True
             try:
                 if gen != self.generation_id:
                     continue
@@ -253,6 +310,16 @@ class Broker:
                 if gen != self.generation_id:
                     wav_path.unlink(missing_ok=True)
                     continue
+                # ブリッジは実再生完了を知らないため、文字数から再生時間を
+                # 見積もって「再生中」扱いにする（自立モードの割り込み防止。
+                # スマホはheartbeatのplaying申告でも補う）。
+                est_sec = min(
+                    90.0,
+                    len(chunk.speech_text) / 5.5 / max(0.5, cfg.playback_speed) + 1.5,
+                )
+                self.speaking_until = max(
+                    self.speaking_until, time.monotonic() + est_sec
+                )
                 await self.broadcast(
                     "speak",
                     {
@@ -274,6 +341,7 @@ class Broker:
                 await self.broadcast("error", {"message": f"TTSエラー: {e}"})
                 await self.broadcast("status", {"state": "idle"})
             finally:
+                self.tts_active = False
                 self.tts_queue.task_done()
                 if self.tts_queue.empty():
                     await self.broadcast("status", {"state": "idle"})
@@ -371,7 +439,7 @@ def _require_muse_auth(request: Request, authorization: str | None) -> None:
         raise HTTPException(status_code=401, detail="Invalid muse token")
 
 
-async def _handle_talk(req: TalkRequest) -> dict[str, Any]:
+async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[str, Any]:
     text = req.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Empty text")
@@ -379,10 +447,40 @@ async def _handle_talk(req: TalkRequest) -> dict[str, Any]:
     if broker.seen_turn(turn_id):
         return {"ok": True, "deduped": True}
 
-    await broker.broadcast("subtitle", {"turn_id": turn_id, "role": "user", "text": text})
+    if jiritsu_fire:
+        # プロンプト本文をユーザー発話としてログに出さない。
+        # 自動発話であることだけをシステム行で明示する。
+        await broker.broadcast(
+            "subtitle",
+            {"turn_id": turn_id, "role": "system", "text": "自立モードの定期発話"},
+        )
+    else:
+        # ユーザー発話・入力で自立モードの沈黙タイマーをリセットする
+        jiritsu.note_user_activity(time.monotonic())
+        await broker.broadcast("subtitle", {"turn_id": turn_id, "role": "user", "text": text})
     await broker.broadcast("status", {"state": "thinking"})
 
-    ch, reply = await muse.send_message(text, channel_id=req.channel)
+    # 現在のロールid/versionとボイスプリセットidだけをMuseへ添える
+    # （本文はMuse側で id/version が変わった時だけ読み直す前提）。
+    # presetも添えるのは、同じロールでも女ボイス/男ボイスで口調が
+    # 変わるため（ロールはボイス別・全チャット共通。README参照）。
+    # 表示用subtitleには含めない。preset idはconfig由来で未検証の
+    # 可能性があるため、形式に合う場合だけ添える（行注入防止）。
+    role = current_role(cfg.voice_presets, tts.current_preset_id)
+    preset_token = (
+        f" preset={tts.current_preset_id}"
+        if VOICE_ID_RE.fullmatch(tts.current_preset_id or "")
+        else ""
+    )
+    muse_text = f"[voice-role: {role['id']} v{role['version']}{preset_token}]\n{text}"
+    broker.thinking_count += 1
+    try:
+        ch, reply = await muse.send_message(muse_text, channel_id=req.channel)
+    finally:
+        broker.thinking_count -= 1
+        if not jiritsu_fire:
+            # 会話が終わった時点から沈黙を数え直す
+            jiritsu.note_user_activity(time.monotonic())
     if reply.timed_out:
         await broker.broadcast(
             "subtitle",
@@ -413,6 +511,95 @@ async def _handle_talk(req: TalkRequest) -> dict[str, Any]:
     return {"ok": True, "chunks": len(chunks), "reply": display_text}
 
 
+def _jiritsu_snapshot() -> dict[str, Any]:
+    # next_due表示が実態（思考中・ミュート中・上限等）とずれないよう
+    # 現在の抑制条件も渡す
+    return jiritsu.snapshot(time.monotonic(), **_jiritsu_conditions())
+
+
+async def _apply_jiritsu(req: JiritsuRequest) -> dict[str, Any]:
+    # 間隔が不正なら ON/OFF も含めて一切変更しない
+    if req.interval_min is not None:
+        try:
+            jiritsu.set_interval_min(req.interval_min)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+    if req.enabled is not None:
+        jiritsu.set_enabled(req.enabled, time.monotonic())
+    snap = _jiritsu_snapshot()
+    await broker.broadcast("jiritsu_changed", snap)
+    return {"ok": True, **snap}
+
+
+def _jiritsu_conditions() -> dict[str, bool]:
+    snap = router.snapshot()
+    target = snap["target"]
+    muted = router.override_mode == "mute" or (
+        target == "phone" and bool(snap["phone_muted"])
+    )
+    client_online = (target == "pc" and bool(snap["pc_online"])) or (
+        target == "phone" and bool(snap["phone_online"])
+    )
+    speaking = broker.is_speaking() or (
+        target == "phone" and bool(snap["phone_online"]) and bool(snap["phone_playing"])
+    )
+    return {
+        "thinking": broker.thinking_count > 0,
+        "speaking": speaking,
+        "client_online": client_online,
+        "muted": muted,
+    }
+
+
+async def _jiritsu_tick() -> None:
+    now = time.monotonic()
+    fire, reason = jiritsu.evaluate(now, **_jiritsu_conditions())
+    if not fire:
+        if reason in ("muted", "no_client"):
+            # 聞こえない間の沈黙は数えない（再接続・解除直後の突然の発話防止）
+            jiritsu.note_unavailable(now)
+        return
+
+    silence_min = (now - jiritsu.baseline_at) / 60.0
+    jiritsu.record_fire(now)
+    jiritsu.in_flight = True
+    await broker.broadcast("jiritsu_changed", _jiritsu_snapshot())
+    ok = False
+    try:
+        prompt = build_jiritsu_prompt(datetime.now().astimezone(), silence_min)
+        result = await _handle_talk(
+            TalkRequest(text=prompt, channel=cfg.default_channel),
+            jiritsu_fire=True,
+        )
+        ok = bool(result.get("ok")) and int(result.get("chunks") or 0) > 0
+    except Exception as e:
+        print(f"[Jiritsu] 発話失敗: {e}")
+    finally:
+        jiritsu.in_flight = False
+
+    if ok:
+        jiritsu.record_success()
+    elif jiritsu.record_failure():
+        await broker.broadcast(
+            "subtitle",
+            {
+                "turn_id": str(uuid.uuid4()),
+                "role": "system",
+                "text": "自立モードを自動停止しました（連続失敗）",
+            },
+        )
+    await broker.broadcast("jiritsu_changed", _jiritsu_snapshot())
+
+
+async def jiritsu_worker() -> None:
+    while True:
+        await asyncio.sleep(20)
+        try:
+            await _jiritsu_tick()
+        except Exception as e:
+            print(f"[Jiritsu] tick error: {e}")
+
+
 async def _sse_stream(request: Request, client_name: str):
     q: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(maxsize=100)
     broker.subscribers[q] = client_name
@@ -423,7 +610,8 @@ async def _sse_stream(request: Request, client_name: str):
         try:
             yield f"event: status\ndata: {json.dumps({'state': 'idle'})}\n\n"
             yield f"event: route_changed\ndata: {json.dumps(router.snapshot())}\n\n"
-            yield f"event: voice_changed\ndata: {json.dumps({'current': tts.current_preset_id, 'presets': cfg.voice_presets}, ensure_ascii=False)}\n\n"
+            yield f"event: voice_changed\ndata: {json.dumps(_voice_payload(for_phone=client_name == 'phone'), ensure_ascii=False)}\n\n"
+            yield f"event: jiritsu_changed\ndata: {json.dumps(_jiritsu_snapshot(), ensure_ascii=False)}\n\n"
             avatar_payload = await asyncio.to_thread(avatar_store.avatars_payload)
             yield f"event: avatar_changed\ndata: {json.dumps(avatar_payload, ensure_ascii=False)}\n\n"
             while True:
@@ -458,6 +646,7 @@ async def local_lifespan(_app: FastAPI):
     WAV_DIR.mkdir(parents=True, exist_ok=True)
     broker.worker_task = asyncio.create_task(broker.tts_worker())
     broker.housekeep_task = asyncio.create_task(broker.housekeep_worker())
+    broker.jiritsu_task = asyncio.create_task(jiritsu_worker())
     await muse.start_keepalive()
     if cfg.auto_start_tts:
         asyncio.create_task(tts.ensure_ready())
@@ -468,6 +657,8 @@ async def local_lifespan(_app: FastAPI):
             broker.worker_task.cancel()
         if broker.housekeep_task:
             broker.housekeep_task.cancel()
+        if broker.jiritsu_task:
+            broker.jiritsu_task.cancel()
         await muse.stop_all()
         await tts.close()
 
@@ -509,7 +700,7 @@ async def local_channels(request: Request, authorization: str | None = Header(de
 @local_app.get("/api/voice")
 async def local_get_voice(request: Request, authorization: str | None = Header(default=None)):
     _require_local_auth(request, authorization)
-    return {"current": tts.current_preset_id, "presets": cfg.voice_presets}
+    return _voice_payload()
 
 
 @local_app.post("/api/voice")
@@ -519,8 +710,8 @@ async def local_set_voice(req: VoiceRequest, request: Request, authorization: st
         preset = tts.set_preset(req.preset)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-    await broker.broadcast("voice_changed", {"current": preset, "presets": cfg.voice_presets})
-    return {"ok": True, "current": preset}
+    await _broadcast_voice_changed(preset)
+    return {"ok": True, **_voice_payload(preset)}
 
 
 @local_app.get("/api/route")
@@ -538,6 +729,18 @@ async def local_set_route(req: RouteRequest, request: Request, authorization: st
     return {"ok": True, **snap}
 
 
+@local_app.get("/api/jiritsu")
+async def local_get_jiritsu(request: Request, authorization: str | None = Header(default=None)):
+    _require_local_auth(request, authorization)
+    return _jiritsu_snapshot()
+
+
+@local_app.post("/api/jiritsu")
+async def local_set_jiritsu(req: JiritsuRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_local_auth(request, authorization)
+    return await _apply_jiritsu(req)
+
+
 @local_app.post("/api/talk")
 async def local_talk(req: TalkRequest, request: Request, authorization: str | None = Header(default=None)):
     _require_local_auth(request, authorization)
@@ -547,6 +750,8 @@ async def local_talk(req: TalkRequest, request: Request, authorization: str | No
 @local_app.post("/api/stop")
 async def local_stop(request: Request, authorization: str | None = Header(default=None)):
     _require_local_auth(request, authorization)
+    # 停止操作の直後に自立発話で再開しない
+    jiritsu.note_user_activity(time.monotonic())
     await broker.stop_all()
     return {"ok": True}
 
@@ -661,6 +866,8 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
         default_handR=req.handR,
         default_pose=req.pose,
     )
+    # 音声ミラー等の自発発話直後に自立モードが重ならないよう沈黙を数え直す
+    jiritsu.note_user_activity(time.monotonic())
     await broker.broadcast(
         "subtitle",
         {"turn_id": req.turn_id or str(uuid.uuid4()), "role": "muse", "text": display_text},
@@ -673,7 +880,7 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
 @muse_app.get("/api/voice")
 async def muse_get_voice(request: Request, authorization: str | None = Header(default=None)):
     _require_muse_auth(request, authorization)
-    return {"current": tts.current_preset_id, "presets": cfg.voice_presets}
+    return _voice_payload()
 
 
 @muse_app.post("/api/voice")
@@ -683,8 +890,8 @@ async def muse_set_voice(req: VoiceRequest, request: Request, authorization: str
         preset = tts.set_preset(req.preset)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    await broker.broadcast("voice_changed", {"current": preset, "presets": cfg.voice_presets})
-    return {"ok": True, "current": preset, "presets": cfg.voice_presets}
+    await _broadcast_voice_changed(preset)
+    return {"ok": True, **_voice_payload(preset)}
 
 
 @muse_app.post("/api/voice/register")
@@ -696,6 +903,10 @@ async def muse_register_voice(req: VoiceRegisterRequest, request: Request, autho
     label = req.label.strip()
     if not label or len(label) > 64:
         raise HTTPException(status_code=400, detail="label must be 1-64 characters")
+    try:
+        role = validate_role(req.role)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     wav_bytes = _decode_and_validate_wav(req.wav_base64)
     async with _voice_lock:
         VOICES_DIR.mkdir(parents=True, exist_ok=True)
@@ -705,12 +916,15 @@ async def muse_register_voice(req: VoiceRegisterRequest, request: Request, autho
         tmp_wav = dest.with_name(dest.name + ".tmp")
         tmp_wav.write_bytes(wav_bytes)
         tmp_wav.replace(dest)
-        new_entry = {"id": preset_id, "label": label}
-        updated = [p for p in load_custom_voice_presets() if p["id"] != preset_id]
-        updated.append(new_entry)
+        new_entry: dict[str, Any] = {"id": preset_id, "label": label}
+        if role is not None:
+            new_entry["role"] = role
+        # 再登録でrole省略時は既存roleを引き継ぐ（upsert側で処理）
+        updated = upsert_custom_voice_preset(load_custom_voice_presets(), new_entry)
+        new_entry = updated[-1]
         save_custom_voice_presets(updated)
         refresh_voice_presets(cfg)
-    await broker.broadcast("voice_changed", {"current": tts.current_preset_id, "presets": cfg.voice_presets})
+    await _broadcast_voice_changed()
     return {"ok": True, "preset": new_entry, "presets": cfg.voice_presets}
 
 
@@ -731,7 +945,7 @@ async def muse_delete_voice(preset_id: str, request: Request, authorization: str
         if wav_path.parent == VOICES_DIR.resolve():
             wav_path.unlink(missing_ok=True)
         refresh_voice_presets(cfg)
-    await broker.broadcast("voice_changed", {"current": tts.current_preset_id, "presets": cfg.voice_presets})
+    await _broadcast_voice_changed()
     return {"ok": True, "deleted": preset_id, "presets": cfg.voice_presets}
 
 
@@ -778,8 +992,20 @@ async def phone_health(request: Request, authorization: str | None = Header(defa
 @phone_app.post("/api/heartbeat")
 async def phone_heartbeat(request: Request, authorization: str | None = Header(default=None)):
     _require_phone_auth(request, authorization)
-    router.on_heartbeat("phone")
-    return {"ok": True, **router.snapshot()}
+    # 本文は任意（旧アプリは {}、新アプリは muted/playing を申告する）
+    muted: bool | None = None
+    playing: bool | None = None
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if isinstance(body, dict):
+        if isinstance(body.get("muted"), bool):
+            muted = body["muted"]
+        if isinstance(body.get("playing"), bool):
+            playing = body["playing"]
+    router.on_heartbeat("phone", muted=muted, playing=playing)
+    return {"ok": True, **router.snapshot(), "jiritsu": _jiritsu_snapshot()}
 
 
 @phone_app.get("/api/events")
@@ -806,7 +1032,8 @@ async def phone_wav(
 @phone_app.get("/api/voice")
 async def phone_get_voice(request: Request, authorization: str | None = Header(default=None)):
     _require_phone_auth_or_cookie(request, authorization)
-    return {"current": tts.current_preset_id, "presets": cfg.voice_presets}
+    # スマホ表示に要るのはlabelだけ。role全文（tone等）は渡さない
+    return _voice_payload(for_phone=True)
 
 
 @phone_app.post("/api/voice")
@@ -816,8 +1043,8 @@ async def phone_set_voice(req: VoiceRequest, request: Request, authorization: st
         preset = tts.set_preset(req.preset)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-    await broker.broadcast("voice_changed", {"current": preset, "presets": cfg.voice_presets})
-    return {"ok": True, "current": preset}
+    await _broadcast_voice_changed(preset)
+    return {"ok": True, **_voice_payload(preset, for_phone=True)}
 
 
 @phone_app.get("/api/route")
@@ -833,6 +1060,18 @@ async def phone_set_route(req: RouteRequest, request: Request, authorization: st
     snap = router.snapshot()
     await broker.broadcast("route_changed", snap)
     return {"ok": True, **snap}
+
+
+@phone_app.get("/api/jiritsu")
+async def phone_get_jiritsu(request: Request, authorization: str | None = Header(default=None)):
+    _require_phone_auth_or_cookie(request, authorization)
+    return _jiritsu_snapshot()
+
+
+@phone_app.post("/api/jiritsu")
+async def phone_set_jiritsu(req: JiritsuRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_phone_auth(request, authorization)
+    return await _apply_jiritsu(req)
 
 
 @phone_app.get("/api/channels")
@@ -854,6 +1093,7 @@ async def phone_stop(request: Request, authorization: str | None = Header(defaul
     _require_phone_auth(request, authorization)
     if not cfg.allow_phone_talk:
         raise HTTPException(status_code=403, detail="Phone talk is disabled in config")
+    jiritsu.note_user_activity(time.monotonic())
     await broker.stop_all()
     return {"ok": True}
 
@@ -942,6 +1182,8 @@ async def shutdown_all_tasks() -> None:
         broker.worker_task.cancel()
     if broker.housekeep_task:
         broker.housekeep_task.cancel()
+    if broker.jiritsu_task:
+        broker.jiritsu_task.cancel()
     try:
         await muse.stop_all()
     except Exception:
