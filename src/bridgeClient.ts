@@ -23,6 +23,8 @@ export interface BridgeCallbacks {
   ) => void;
   /** スマホのネイティブ再生が実際に始まった通知（口パク同期用）。 */
   onPlaybackStarted?: (seq: number) => void;
+  /** speak が再生キューに入った通知（WAV 先読み用）。 */
+  onSpeakEnqueued?: (item: SpeakEventData) => void;
 }
 
 interface ChannelItem {
@@ -599,6 +601,7 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
         speakQueue.shift();
       }
       speakQueue.push(item);
+      callbacks.onSpeakEnqueued?.(item);
       updateBadge();
       void drainSpeakQueue();
     });

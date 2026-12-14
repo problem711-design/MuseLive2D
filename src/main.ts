@@ -979,6 +979,38 @@ async function main() {
   // 通知が先に届いた場合は seq を覚えておき、待ちに入ったら即進む。
   const playbackStartedSeqs = new Set<number>();
   const playbackWaiters = new Map<number, () => void>();
+  // スマホで実際に再生が始まった最新 seq と、ビューアが処理中の seq。
+  // ビューアの文キューがスマホ再生に追い越されたら、古い文の無音再生を
+  // 打ち切って追いつく（モーションが発話終了後に出るズレ防止）。
+  let latestPhoneStartedSeq = 0;
+  let currentBridgeSeq = 0;
+  // WAV 先読み。再生キューは文ごとに直列なので、取得を再生開始時まで
+  // 遅らせるとスマホ側の再生開始に対して口パク・モーションが取得分だけ
+  // 遅れる（連続文の後半で目立つ）。キュー投入時点で取得を始めておく。
+  const wavPrefetch = new Map<number, Promise<ArrayBuffer>>();
+  function prefetchWav(item: SpeakEventData) {
+    // speak は seq 順に届く。新着 seq が再生開始済み seq 以下なら
+    // ブリッジ再起動で seq が振り直されたとみなし、追いつき判定を戻す。
+    if (item.seq > 0 && item.seq <= latestPhoneStartedSeq) {
+      latestPhoneStartedSeq = 0;
+      currentBridgeSeq = 0;
+      wavPrefetch.clear();
+    }
+    if (!item.wav_url || wavPrefetch.has(item.seq)) return;
+    const url = item.wav_url;
+    const p = fetch(`${url}?t=${Date.now()}`, { cache: "no-store" }).then(async (r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.arrayBuffer();
+    });
+    // 使われないまま失敗しても未処理 rejection にしない（使用時に再throw）
+    p.catch(() => {});
+    wavPrefetch.set(item.seq, p);
+    while (wavPrefetch.size > 8) {
+      const oldest = wavPrefetch.keys().next().value;
+      if (oldest === undefined) break;
+      wavPrefetch.delete(oldest);
+    }
+  }
   function notePlaybackStarted(seq: number) {
     playbackStartedSeqs.add(seq);
     if (playbackStartedSeqs.size > 64) {
@@ -987,6 +1019,12 @@ async function main() {
     }
     playbackWaiters.get(seq)?.();
     playbackWaiters.delete(seq);
+    if (seq > latestPhoneStartedSeq) latestPhoneStartedSeq = seq;
+    // 後続文がスマホで鳴り始めたのにビューアが前の文を処理中なら、
+    // 前の文の無音再生を打ち切ってキューを進める。
+    if (currentBridgeSeq > 0 && seq > currentBridgeSeq) {
+      voice.finishPending?.();
+    }
   }
   function waitPlaybackStarted(seq: number, timeoutMs: number): Promise<void> {
     // ヒットしたら消費する。ブリッジ再起動で seq が振り直された時に
@@ -1006,14 +1044,31 @@ async function main() {
 
   function playBridgeSpeak(item: SpeakEventData, hasMore: () => boolean): Promise<void> {
     return new Promise((resolve) => {
+      // スマホでは後続文が既に鳴り始めている古い文は、モーションを
+      // 後出ししないよう適用せず飛ばして追いつく。
+      if (
+        item.target === "phone" &&
+        item.seq > 0 &&
+        item.seq < latestPhoneStartedSeq
+      ) {
+        wavPrefetch.delete(item.seq);
+        if (!hasMore()) stopVoice("ended");
+        resolve();
+        return;
+      }
       if (voice.playing) stopVoice("manual");
       const mySeq = ++voicePlaySeq;
+      currentBridgeSeq = item.seq;
+      const done = () => {
+        if (currentBridgeSeq === item.seq) currentBridgeSeq = 0;
+        resolve();
+      };
 
       if (!item.wav_url) {
         applySpeakState(item);
         window.setTimeout(() => {
           if (!hasMore() && mySeq === voicePlaySeq) stopVoice("ended");
-          resolve();
+          done();
         }, 1200);
         return;
       }
@@ -1036,7 +1091,7 @@ async function main() {
               // 無音口パクのフォールバックでも再生開始通知に合わせる
               await waitPlaybackStarted(item.seq, 5000);
               if (mySeq !== voicePlaySeq) {
-                resolve();
+                done();
                 return;
               }
             }
@@ -1044,17 +1099,31 @@ async function main() {
             const fallbackMs = Math.min(3500, Math.max(1200, item.text.length * 120));
             window.setTimeout(() => {
               if (!hasMore() && mySeq === voicePlaySeq) stopVoice("ended");
-              resolve();
+              done();
             }, fallbackMs);
             return;
           }
           updateAudioUnlockHint(false);
 
-          const r = await fetch(`${item.wav_url}?t=${Date.now()}`, { cache: "no-store" });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const buf = await ctx.decodeAudioData(await r.arrayBuffer());
-          if (mySeq !== voicePlaySeq) {
-            resolve();
+          const prefetched = wavPrefetch.get(item.seq);
+          wavPrefetch.delete(item.seq);
+          const fetchWav = () =>
+            fetch(`${item.wav_url}?t=${Date.now()}`, { cache: "no-store" }).then(
+              async (r) => {
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                return r.arrayBuffer();
+              },
+            );
+          // 先読みが一時的な失敗だった場合は再生時点で取り直す
+          const wavBuf = prefetched
+            ? await prefetched.catch(() => fetchWav())
+            : await fetchWav();
+          const buf = await ctx.decodeAudioData(wavBuf);
+          if (
+            mySeq !== voicePlaySeq ||
+            (item.target === "phone" && item.seq < latestPhoneStartedSeq)
+          ) {
+            done();
             return;
           }
           if (item.target === "phone") {
@@ -1062,8 +1131,8 @@ async function main() {
             // モーションを始める。通知が来ない場合（旧アプリ等）は
             // タイムアウトで従来通り開始し、キューを詰まらせない。
             await waitPlaybackStarted(item.seq, 5000);
-            if (mySeq !== voicePlaySeq) {
-              resolve();
+            if (mySeq !== voicePlaySeq || item.seq < latestPhoneStartedSeq) {
+              done();
               return;
             }
           }
@@ -1115,7 +1184,7 @@ async function main() {
                 stopVoice("ended");
               }
             }
-            resolve();
+            done();
           };
           src.onended = finish;
           voice.finishPending = finish;
@@ -1130,7 +1199,7 @@ async function main() {
           src.start();
         } catch {
           if (!hasMore()) stopVoice("ended");
-          resolve();
+          done();
         }
       })();
     });
@@ -1145,8 +1214,12 @@ async function main() {
       for (const wake of playbackWaiters.values()) wake();
       playbackWaiters.clear();
       playbackStartedSeqs.clear();
+      wavPrefetch.clear();
+      latestPhoneStartedSeq = 0;
+      currentBridgeSeq = 0;
     },
     onPlaybackStarted: (seq) => notePlaybackStarted(seq),
+    onSpeakEnqueued: (item) => prefetchWav(item),
     onAvatarChanged: (current, avatars) => {
       avatarMotions.applyRemoteAvatar(current, avatars);
     },

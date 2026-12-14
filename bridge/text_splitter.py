@@ -224,6 +224,53 @@ def _split_sentences(body: str, max_chars: int = 42) -> list[str]:
     return stabilized
 
 
+def _split_line_segments(
+    line: str,
+) -> list[tuple[dict[str, str | None], str]]:
+    """1行をタグ出現位置で区切る。
+
+    従来は行全体で最後のタグだけが効き、複数文が1チャンク（1音声）に
+    合体していたため、文ごとのモーションが音声タイミングと合わなかった
+    （2026-12-14 実機: 敬礼→ガッツポーズのタイミングズレ）。
+    タグは出現位置から後ろの文に効かせ、区切りごとにチャンクを分ける。
+    """
+    segments: list[tuple[dict[str, str | None], str]] = []
+    current: dict[str, str | None] = {
+        "expression": None,
+        "motion": None,
+        "handL": None,
+        "handR": None,
+        "pose": None,
+    }
+    pos = 0
+    for m in TAG_RE.finditer(line):
+        # Markdown リンク [text](url) はタグではない
+        if line[m.end() : m.end() + 1] == "(":
+            continue
+        tags, _ = parse_tags(m.group(0))
+        if all(v is None for v in tags.values()):
+            continue
+        before = line[pos : m.start()]
+        if strip_tags_keep_markdown(before):
+            segments.append((dict(current), before))
+        for key, value in tags.items():
+            if value is not None:
+                current[key] = value
+        pos = m.end()
+    tail = line[pos:]
+    if strip_tags_keep_markdown(tail):
+        segments.append((dict(current), tail))
+    elif segments:
+        # 末尾タグだけの行（「文。[guts]」）は直前区切りに効かせる
+        prev_tags, prev_text = segments[-1]
+        for key, value in current.items():
+            if value is not None:
+                prev_tags[key] = value
+    if not segments:
+        segments.append((current, line))
+    return segments
+
+
 def build_utterances(
     raw_text: str,
     tts_mode: str = "full",
@@ -242,7 +289,6 @@ def build_utterances(
         default_motion = MOTION_MAP.get(default_motion.strip().lower(), default_motion)
 
     for line in [ln.strip() for ln in raw_text.splitlines() if ln.strip()]:
-        tags, _ = parse_tags(line)
         disp = strip_tags_keep_markdown(line)
         if disp:
             display_lines.append(disp)
@@ -250,26 +296,33 @@ def build_utterances(
         if tts_mode == "none":
             continue
 
-        speech_body = sanitize_for_speech(disp)
-        if not speech_body:
-            continue
-
-        sentences = _split_sentences(speech_body)
-        if tts_mode == "summary" and sentences:
-            sentences = sentences[:1]
-
-        for idx, sent in enumerate(sentences):
-            chunks.append(
-                UtteranceChunk(
-                    display_text=disp if idx == 0 else sent,
-                    speech_text=sent,
-                    expression=tags["expression"] or (default_expression if idx == 0 else None),
-                    motion=tags["motion"] or (default_motion if idx == 0 else None),
-                    handL=tags["handL"] or (default_handL if idx == 0 else None),
-                    handR=tags["handR"] or (default_handR if idx == 0 else None),
-                    pose=tags["pose"] or (default_pose if idx == 0 else None),
+        # タグ出現位置で区切り、区切りごとに音声チャンクを分ける。
+        # 区切りを跨いで文を合体させると、後の文のモーションが
+        # 音声の文タイミングと合わなくなる。
+        line_chunk_idx = 0
+        for tags, segment in _split_line_segments(line):
+            speech_body = sanitize_for_speech(strip_tags_keep_markdown(segment))
+            if not speech_body:
+                continue
+            sentences = _split_sentences(speech_body)
+            if tts_mode == "summary":
+                # 要約は行の先頭文だけ（従来仕様）
+                sentences = sentences[:1] if line_chunk_idx == 0 else []
+            for sent in sentences:
+                first = line_chunk_idx == 0
+                chunks.append(
+                    UtteranceChunk(
+                        display_text=disp if first else sent,
+                        speech_text=sent,
+                        expression=tags["expression"]
+                        or (default_expression if first else None),
+                        motion=tags["motion"] or (default_motion if first else None),
+                        handL=tags["handL"] or (default_handL if first else None),
+                        handR=tags["handR"] or (default_handR if first else None),
+                        pose=tags["pose"] or (default_pose if first else None),
+                    )
                 )
-            )
+                line_chunk_idx += 1
 
     full_display = "\n".join(display_lines).strip() or raw_text.strip()
     return full_display, chunks

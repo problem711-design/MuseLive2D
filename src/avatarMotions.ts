@@ -88,6 +88,11 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     // 読込失敗時（naturalWidth 0）は再設定してリトライする。
     if (img.dataset.src !== src || (img.complete && img.naturalWidth === 0)) {
       img.dataset.src = src;
+      // 新しい画像がデコードできるまで隠す。src 切替直後は前の画像が
+      // 新しい枠（left/top/width/height）で描かれるため、そのまま出すと
+      // 前モーションの腕が引き伸ばされて大きくズレて見える
+      // （2026-12-14 実機: 連続再生の3文目ガッツポーズで観測）。
+      img.style.visibility = "hidden";
       img.src = src;
     }
     img.style.left = `${(frame.x / decl.stage.width) * 100}%`;
@@ -99,15 +104,25 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   // src 切替直後に表示すると前の画像が一瞬残るため、デコード完了を待つ。
-  // 読込失敗・遅延時は再生を止めないよう短い上限で打ち切る。
-  const decodeReady = async (img: HTMLImageElement) => {
-    if (img.dataset.decoded === img.dataset.src && img.naturalWidth > 0) return;
-    try {
-      await Promise.race([img.decode(), wait(500)]);
-      if (img.complete && img.naturalWidth > 0) img.dataset.decoded = img.dataset.src;
-    } catch {
-      // デコード失敗（404等）はそのまま進める
+  // 完了前に表示すると前の画像が新しい枠で描かれてズレて見えるので、
+  // 上限まで待っても間に合わないフレームは表示せず飛ばす（false を返す）。
+  const decodeReady = async (img: HTMLImageElement): Promise<boolean> => {
+    if (img.dataset.decoded === img.dataset.src && img.naturalWidth > 0) {
+      img.style.visibility = "visible";
+      return true;
     }
+    try {
+      await Promise.race([img.decode(), wait(800)]);
+    } catch {
+      // デコード失敗（404等）は表示しない
+      return false;
+    }
+    if (img.complete && img.naturalWidth > 0) {
+      img.dataset.decoded = img.dataset.src;
+      img.style.visibility = "visible";
+      return true;
+    }
+    return false;
   };
 
   const resetFrames = () => {
@@ -165,10 +180,19 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     const baseSrc = `${baseUrl}avatars/${decl.id}/${decl.baseNoArms}`;
     if (baseImg.dataset.src !== baseSrc || (baseImg.complete && baseImg.naturalWidth === 0)) {
       baseImg.dataset.src = baseSrc;
+      baseImg.style.visibility = "hidden";
       baseImg.src = baseSrc;
     }
     try {
-      await decodeReady(baseImg);
+      if (!(await decodeReady(baseImg))) {
+        // 土台が用意できない時はオーバーレイを出さず立ち絵のままにする
+        if (token === playToken) {
+          overlay.classList.add("hidden");
+          setStageHidden(false);
+          resetFrames();
+        }
+        return true;
+      }
     } catch {
       // 前モーションの後片付けが割り込みで省略されている場合に備え、
       // 現行トークンならステージ表示を復帰させる
@@ -191,8 +215,15 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
       for (let i = 0; i < seq.length; i++) {
         if (token !== playToken) return true;
         place(back, seq[i]);
-        await decodeReady(back);
+        const ready = await decodeReady(back);
         if (token !== playToken) return true;
+        const isHoldFrame = i === motion.frames.length - 1;
+        if (!ready) {
+          // デコードが間に合わないフレームは出さない。前の画像を
+          // 新しい枠で出すと大きくズレて見えるため、前のフレームを残す。
+          await wait(isHoldFrame ? (motion.holdMs ?? 600) : frameMs);
+          continue;
+        }
         back.style.transition = "none";
         back.style.opacity = "1";
         back.style.zIndex = "1";

@@ -47,6 +47,40 @@ class PresetMotionTagTest(unittest.TestCase):
         _, chunks = build_utterances("[salute]了解。", default_motion="nod")
         self.assertEqual(chunks[0].motion, "salute")
 
+    def test_multiple_motion_tags_in_one_line_split_chunks(self):
+        # 1行に複数モーションタグがある場合、文ごとに音声チャンクを分け、
+        # 各文のモーションがその文の再生開始に合うようにする
+        _, chunks = build_utterances(
+            "[salute]敬礼もいきますね。[guts]ガッツポーズで締めます、どうですか。"
+        )
+        self.assertEqual(
+            [(c.motion, c.speech_text) for c in chunks],
+            [
+                ("salute", "敬礼もいきますね。"),
+                ("guts", "ガッツポーズで締めます、どうですか。"),
+            ],
+        )
+
+    def test_motion_tag_mid_sentence_splits_at_tag(self):
+        _, chunks = build_utterances(
+            "[salute]敬礼もいきますね。最後は[guts]ガッツポーズで締めます。"
+        )
+        self.assertEqual([c.motion for c in chunks], ["salute", "guts"])
+        self.assertTrue(chunks[1].speech_text.startswith("ガッツポーズ"))
+
+    def test_trailing_tag_applies_to_previous_segment(self):
+        _, chunks = build_utterances("文だぜ。[guts]")
+        self.assertEqual([(c.motion, c.speech_text) for c in chunks], [("guts", "文だぜ。")])
+
+    def test_separate_lines_keep_separate_motions(self):
+        _, chunks = build_utterances(
+            "[stretch]万歳ですよ、先輩。\n[salute]敬礼もいきますね。\n"
+            "[guts]ガッツポーズで締めます、どうですか。"
+        )
+        self.assertEqual(
+            [c.motion for c in chunks], ["stretch", "salute", "guts"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
