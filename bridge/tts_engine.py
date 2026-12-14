@@ -350,6 +350,21 @@ class MioTTSEngine:
         out_path.write_bytes(r.content)
         self.last_used_at = time.monotonic()
 
+    @staticmethod
+    def _is_connection_error(exc: BaseException) -> bool:
+        if isinstance(exc, ConnectionError):
+            return True
+        return type(exc).__name__ in {
+            "ConnectError",
+            "RemoteProtocolError",
+            "ConnectTimeout",
+            "ReadError",
+            "WriteError",
+            "NetworkError",
+            "TransportError",
+            "TimeoutException",
+        }
+
     async def synthesize_to_wav(self, text: str, out_path: Path, preset_id: str | None = None) -> None:
         preset = self._current_preset(preset_id)
         if preset.get("engine") == "voicevox":
@@ -359,8 +374,17 @@ class MioTTSEngine:
                 )
                 return
             except Exception as e:
+                if self._is_connection_error(e):
+                    try:
+                        await self._ensure_voicevox()
+                        await self._synthesize_voicevox(
+                            text, out_path, int(preset.get("speaker_id", 3))
+                        )
+                        return
+                    except Exception as retry_e:
+                        e = retry_e
                 if not self.cfg.voicevox_fallback_to_miotts:
-                    raise
+                    raise e
                 print(f"[voicevox] 合成失敗のためMioTTSへフォールバック: {e}", flush=True)
         await self.ensure_ready()
         self.last_used_at = time.monotonic()
@@ -414,7 +438,13 @@ class MioTTSEngine:
             except Exception as e:
                 last_err = e
                 if idx < len(attempts) - 1:
-                    await asyncio.sleep(0.15)
+                    if self._is_connection_error(e):
+                        try:
+                            await self.ensure_ready()
+                        except Exception:
+                            pass
+                    else:
+                        await asyncio.sleep(0.15)
 
         if best_bytes is None:
             raise last_err or RuntimeError("TTS生成に失敗しました")

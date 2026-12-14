@@ -333,15 +333,47 @@ export async function initAvatarMotions(
 
   const preload = (d: AvatarDecl) => {
     if (d.kind === "cubism" || !d.baseNoArms) return;
-    const files = new Set<string>([d.baseNoArms]);
+    // base と各モーション1フレーム目は切替直後の表示に必要なので先に同期的に decode する。
+    // 残りは切替直後の表示には不要なため、2並列で段階的に decode する。
+    const priority = new Set<string>([d.baseNoArms]);
+    const rest: string[] = [];
+    const seen = new Set<string>(priority);
     for (const motion of Object.values(d.motions)) {
-      for (const frame of motion.frames ?? []) files.add(frame.file);
+      (motion.frames ?? []).forEach((frame, i) => {
+        if (seen.has(frame.file)) return;
+        seen.add(frame.file);
+        if (i === 0) priority.add(frame.file);
+        else rest.push(frame.file);
+      });
     }
-    for (const file of files) {
+    const startDecode = (file: string): Promise<void> => {
       const img = new Image();
       img.src = `${baseUrl}avatars/${d.id}/${file}`;
-      void img.decode().catch(() => {});
-    }
+      return img.decode().catch(() => {});
+    };
+    for (const file of priority) void startDecode(file);
+    const queue = [...rest];
+    let active = 0;
+    const schedule = (cb: () => void) => {
+      const w = window as unknown as {
+        requestIdleCallback?: (cb: IdleRequestCallback) => number;
+      };
+      if (typeof w.requestIdleCallback === "function") w.requestIdleCallback(() => cb());
+      else cb();
+    };
+    const pump = () => {
+      while (active < 2 && queue.length > 0) {
+        const file = queue.shift() as string;
+        active++;
+        schedule(() => {
+          void startDecode(file).finally(() => {
+            active--;
+            pump();
+          });
+        });
+      }
+    };
+    pump();
   };
 
   // モーションチップ（動作名）を宣言から描く。Cubism の表示成否に
@@ -441,12 +473,15 @@ export async function initAvatarMotions(
             : null;
         // show() 開始前に別アバターへ切り替わっていたら、古い側を表示しない
         if (token !== loadToken) return;
+        // show() 内部でも loadToken を確認し、await 中に非Cubism等へ
+        // 切り替わっていたら表示自体を抑止する（一瞬表示する競合防止）。
         await ctl.show(
           `${baseUrl}avatars/${loaded.id}/${loaded.model}`,
           typeof idleIdx === "number" ? idleIdx : null,
           expressions,
           loaded.neutralExpression ?? null,
           view,
+          () => token === loadToken,
         );
       } catch (e) {
         // 古い世代の失敗で新しいアバターの表示・フォールバックを上書きしない

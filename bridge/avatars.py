@@ -179,6 +179,40 @@ def get_avatar(avatar_id: str) -> tuple[Path, dict[str, Any]] | None:
     return avatar_dir, decl
 
 
+import threading as _threading
+
+_sha256_cache: dict[tuple[str, int, int], str] = {}
+_sha256_cache_lock = _threading.Lock()
+
+
+def _cached_file_sha256(resolved: Path) -> tuple[int, str]:
+    """(path, mtime_ns, size) スタンプでSHA-256をメモリキャッシュする。"""
+    for _ in range(2):
+        st = resolved.stat()
+        key = (str(resolved), st.st_mtime_ns, st.st_size)
+        with _sha256_cache_lock:
+            cached = _sha256_cache.get(key)
+        if cached is not None:
+            return st.st_size, cached
+        digest = hashlib.sha256()
+        with resolved.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(64 * 1024), b""):
+                digest.update(chunk)
+        hexdigest = digest.hexdigest()
+        st_after = resolved.stat()
+        if (st_after.st_mtime_ns, st_after.st_size) != (st.st_mtime_ns, st.st_size):
+            continue
+        with _sha256_cache_lock:
+            _sha256_cache[key] = hexdigest
+        return st.st_size, hexdigest
+    st = resolved.stat()
+    digest = hashlib.sha256()
+    with resolved.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(64 * 1024), b""):
+            digest.update(chunk)
+    return st.st_size, digest.hexdigest()
+
+
 def package_manifest(avatar_dir: Path, decl: dict[str, Any]) -> dict[str, Any]:
     """ダウンロード用ファイル一覧（相対パス・サイズ・SHA-256）。
 
@@ -195,17 +229,12 @@ def package_manifest(avatar_dir: Path, decl: dict[str, Any]) -> dict[str, Any]:
         resolved = path.resolve()
         if root not in resolved.parents:
             continue
-        digest = hashlib.sha256()
-        size = 0
-        with resolved.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(64 * 1024), b""):
-                digest.update(chunk)
-                size += len(chunk)
+        size, sha256 = _cached_file_sha256(resolved)
         files.append(
             {
                 "path": path.relative_to(avatar_dir).as_posix(),
                 "size": size,
-                "sha256": digest.hexdigest(),
+                "sha256": sha256,
             }
         )
     return {

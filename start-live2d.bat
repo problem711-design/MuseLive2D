@@ -7,8 +7,21 @@ if not exist "node_modules" (
   call npm install
 )
 
+set "NEED_BUILD=1"
+set "FORCE_REBUILD="
+for %%A in (%*) do if "%%~A"=="--rebuild" set "FORCE_REBUILD=1"
+if defined FORCE_REBUILD goto live2d_need_build
+if not exist "dist\index.html" goto live2d_need_build
+powershell -NoProfile -Command "try { $dist='dist\index.html'; if (-not (Test-Path $dist)) { exit 1 }; $dt=(Get-Item $dist).LastWriteTime; foreach ($p in @('index.html','package.json')) { if (-not (Test-Path $p)) { exit 1 }; if ((Get-Item $p).LastWriteTime -gt $dt) { exit 1 } }; foreach ($d in @('src','public')) { if (Test-Path $d) { if ((Get-Item $d).LastWriteTime -gt $dt) { exit 1 }; if (Get-ChildItem $d -Recurse -File -ErrorAction Stop | Where-Object { $_.LastWriteTime -gt $dt }) { exit 1 }; if (Get-ChildItem $d -Recurse -Directory -ErrorAction Stop | Where-Object { $_.LastWriteTime -gt $dt }) { exit 1 } } }; exit 0 } catch { exit 1 }"
+if errorlevel 1 goto live2d_need_build
+set "NEED_BUILD=0"
+goto live2d_build_done
+:live2d_need_build
 echo [Live2D] Building production dist...
 call npm run build
+if errorlevel 1 exit /b 1
+:live2d_build_done
+if "%NEED_BUILD%"=="0" echo [Live2D] dist is up to date. Skipping build. Use --rebuild to force a rebuild.
 
 powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8765/api/health' -TimeoutSec 1; exit 0 } catch { exit 1 }"
 if errorlevel 1 (
@@ -36,4 +49,5 @@ if exist "%EDGE1%" (
 ) else (
   start "" "%APP_URL%"
 )
+exit /b 0
 endlocal

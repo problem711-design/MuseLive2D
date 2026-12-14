@@ -150,6 +150,9 @@ def parse_tags(
     }
 
     def _consume(match: re.Match[str]) -> str:
+        # 未知タグは本文として保持する（既知のモーション/表情タグのみ抽出）
+        if not _is_known_tag(match.group(1), motion_map, expression_map):
+            return match.group(0)
         inner = match.group(1).strip()
         # Markdownリンク等の誤爆防止: URLや長文括弧でなくタグっぽい時のみ抽出
         tokens = [t.strip() for t in re.split(r"[:,\s]+", inner) if t.strip()]
@@ -183,12 +186,22 @@ def parse_tags(
                     extracted["handR"] = HAND_MAP[low]
         return ""
 
+    # コードスパン/ブロック内はタグとして扱わないよう保護する
+    protected_parts: list[str] = []
+
+    def _protect(m: re.Match[str]) -> str:
+        protected_parts.append(m.group(0))
+        return f"\x00{len(protected_parts) - 1}\x00"
+
+    protected_code = CODE_SPAN_RE.sub(_protect, raw)
     # [text](url) を先に壊さないよう Markdown リンクは除外してタグだけ処理
-    protected = MD_LINK_RE.sub(lambda m: f"__MDLINK__{m.group(1)}__URL__", raw)
+    protected = MD_LINK_RE.sub(lambda m: f"__MDLINK__{m.group(1)}__URL__", protected_code)
     cleaned = TAG_RE.sub(_consume, protected)
     # 復元は display 用だけ別途元文字列からやるため、ここではタグ除去済み本文だけ返す
     cleaned = cleaned.replace("__MDLINK__", "").replace("__URL__", "").strip()
-    return extracted, cleaned
+    for idx, part in enumerate(protected_parts):
+        cleaned = cleaned.replace(f"\x00{idx}\x00", part)
+    return extracted, cleaned.strip()
 
 
 def _is_known_tag(
@@ -332,6 +345,39 @@ def _split_sentences(body: str, max_chars: int = 42) -> list[str]:
     return stabilized
 
 
+def _shorten_first_sentences(sentences: list[str]) -> list[str]:
+    """返答の先頭チャンクだけを短く切る（TTFA短縮）。
+
+    18〜25字の範囲で句点・読点を優先し、なければ25字で切る。
+    数文字だけの断片を作らないよう、残りが短すぎる場合は
+    次の文と結合するか、切らずにそのまま返す。
+    """
+    if not sentences:
+        return sentences
+    first = sentences[0]
+    if len(first) <= 25:
+        return sentences
+    cut: int | None = None
+    for i, ch in enumerate(first):
+        if 18 <= i + 1 <= 25 and ch in "。！？!?":
+            cut = i + 1
+            break
+    if cut is None:
+        candidates = [
+            i + 1 for i, ch in enumerate(first) if 18 <= i + 1 <= 25 and ch in "、，,"
+        ]
+        if candidates:
+            cut = candidates[-1]
+    if cut is None:
+        cut = 25
+    remainder = first[cut:].strip()
+    if not remainder or len(remainder) < 10:
+        if len(sentences) > 1 and remainder:
+            return [first[:cut], remainder + sentences[1], *sentences[2:]]
+        return sentences
+    return [first[:cut], remainder, *sentences[1:]]
+
+
 def _split_line_segments(
     line: str, motion_map=None, expression_map=None, in_fenced_block: bool = False
 ) -> list[tuple[dict[str, str | None], str]]:
@@ -411,6 +457,7 @@ def build_utterances(
         )
 
     in_fenced_block = False
+    is_first_chunk = True
     for line in [ln.strip() for ln in raw_text.splitlines() if ln.strip()]:
         is_fence_delim = line.startswith("```")
         inside_code_block = in_fenced_block or is_fence_delim
@@ -423,6 +470,10 @@ def build_utterances(
         )
         if disp:
             display_lines.append(disp)
+
+        # フェンス内（開始/終了フェンス行を含む）は読み上げない
+        if inside_code_block:
+            continue
 
         if tts_mode == "none":
             continue
@@ -442,6 +493,9 @@ def build_utterances(
             if not speech_body:
                 continue
             sentences = _split_sentences(speech_body)
+            if is_first_chunk and sentences and tts_mode != "summary":
+                sentences = _shorten_first_sentences(sentences)
+                is_first_chunk = False
             if tts_mode == "summary":
                 # 要約は行の先頭文だけ（従来仕様）
                 sentences = sentences[:1] if line_chunk_idx == 0 else []

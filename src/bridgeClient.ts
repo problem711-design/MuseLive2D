@@ -333,6 +333,7 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
     if (drainingQueue) return;
     drainingQueue = true;
     const myEpoch = queueEpoch;
+    let playedAny = false;
     updateBadge();
     try {
       while (speakQueue.length > 0 && myEpoch === queueEpoch) {
@@ -344,9 +345,18 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
         }
         showBubble(item.text, null);
         await callbacks.onSpeak(item, () => speakQueue.length > 0);
+        playedAny = true;
       }
     } finally {
       drainingQueue = false;
+      if (myEpoch === queueEpoch && playedAny) {
+        // 再生キュー消化完了をブリッジへ軽量通知（fire-and-forget、失敗は無視）
+        void apiFetch("/api/playback_finished", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ client: embedPhone ? "phone" : "pc" }),
+        }).catch(() => {});
+      }
       if (myEpoch === queueEpoch && currentStatus !== "thinking") {
         currentStatus = "idle";
         updateBadge();

@@ -40,7 +40,6 @@ const SCRIPT_INTEGRITY: Record<string, string> = {
 // tau = -dt / ln(1 - f)（dt = 1000/60ms）: f=0.18 → 約84ms、f=0.14 → 約111ms。
 const EXPR_TAU_MS = 84;
 const GAZE_TAU_MS = 111;
-let lastSmoothingAt = 0;
 
 function dampFactor(dtMs: number, tauMs: number): number {
   return 1 - Math.exp(-Math.max(0, dtMs) / tauMs);
@@ -172,6 +171,7 @@ export interface CubismAvatar {
     expressions?: Record<string, string>,
     neutralExpression?: string | null,
     view?: CubismView | null,
+    shouldShow?: () => boolean,
   ) => Promise<void>;
   hide: () => void;
   isVisible: () => boolean;
@@ -199,6 +199,8 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
   const gaze = { x: 0, y: 0 };
   let tagMotion: { id: string; startedAt: number } | null = null;
   let idleIndex: number | null = null;
+  let lastSmoothingAt = 0;
+  let pendingShouldShow: (() => boolean) | undefined;
   let declaredExpressions: Record<string, string> = {};
   let declaredExpressionActive = false;
   // 宣言表情の適用世代。モーション再生中に新たに適用された表情は
@@ -615,6 +617,10 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
           ? nextView
           : null;
       idleAttemptAt = 0;
+      if (pendingShouldShow && !pendingShouldShow()) {
+        pendingShouldShow = undefined;
+        return;
+      }
       container.classList.remove("hidden");
       visible = true;
       (app as AnyObj).ticker.start();
@@ -628,15 +634,23 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
       expressions?: Record<string, string>,
       neutral?: string | null,
       nextView?: CubismView | null,
+      shouldShow?: () => boolean,
     ) {
       // 並行呼び出しで Application が重複生成されないよう直列化する
-      const run = showChain.then(() =>
-        showImpl(modelUrl, idle, expressions, neutral, nextView),
-      );
+      const run = showChain.then(async () => {
+        if (shouldShow && !shouldShow()) return;
+        pendingShouldShow = shouldShow;
+        try {
+          await showImpl(modelUrl, idle, expressions, neutral, nextView);
+        } finally {
+          if (pendingShouldShow === shouldShow) pendingShouldShow = undefined;
+        }
+      });
       showChain = run.catch(() => {});
       return run;
     },
     hide() {
+      lastSmoothingAt = 0;
       visible = false;
       container.classList.add("hidden");
       // 隠れている間は描画を止める（内蔵GPU対策。既存モーション再生と同じ方針）

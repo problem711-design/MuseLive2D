@@ -116,6 +116,11 @@
     "method": "GET",
     "path": "/api/avatars/{avatar_id}/files/{rel_path:path}",
     "auth": "local_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/playback_finished",
+    "auth": "localhost"
    }
   ],
   "muse": [
@@ -170,6 +175,11 @@
     "method": "POST",
     "path": "/api/playback_started",
     "auth": "phone_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/playback_finished",
+    "auth": "phone_token_or_cookie"
    },
    {
     "method": "GET",
@@ -411,6 +421,9 @@
    "keys": [
     "seq"
    ]
+  },
+  "playback_finished": {
+   "keys": []
   }
  },
  "phone_native_sse_handled": [
@@ -427,7 +440,8 @@
  ],
  "phone_native_sse_ignored": [
   "avatar_changed",
-  "playback_started"
+  "playback_started",
+  "playback_finished"
  ],
  "tags": {
   "expressions": {
@@ -581,6 +595,10 @@
   [
    "POST",
    "/api/playback_started"
+  ],
+  [
+   "POST",
+   "/api/playback_finished"
   ],
   [
    "POST",

@@ -188,11 +188,21 @@ class HeartbeatRequest(BaseModel):
 
 
 MAX_TTS_QUEUE_SIZE = 24
+SSE_RECENT_MAX = 32
+SSE_REPLAY_TTL_SEC = 60.0
+IMPORTANT_EVENTS = {
+    "stop",
+    "route_changed",
+    "voice_changed",
+    "avatar_changed",
+    "approval_request",
+    "approval_resolved",
+}
 
 
 class Broker:
     def __init__(self) -> None:
-        self.subscribers: dict[asyncio.Queue[tuple[str, dict[str, Any]]], str] = {}
+        self.subscribers: dict[asyncio.Queue[tuple[str, dict[str, Any], int]], str] = {}
         self.tts_queue: asyncio.Queue[tuple[int, UtteranceChunk, float, str | None, str | None]] = asyncio.Queue()
         self.seq = 0
         self.generation_id = 0
@@ -200,10 +210,33 @@ class Broker:
         self.worker_task: asyncio.Task[None] | None = None
         self.housekeep_task: asyncio.Task[None] | None = None
         self.jiritsu_task: asyncio.Task[None] | None = None
+        self._synth_task: asyncio.Task[None] | None = None
+        self._sse_seq = 0
+        self._recent_sse_events: deque[
+            tuple[int, float, str, dict[str, Any], dict[str, Any] | None]
+        ] = deque(maxlen=SSE_RECENT_MAX)
         # 自立モードの発火条件（思考中・再生中は送らない）判定用
         self.thinking_count = 0
         self.tts_active = False
         self.speaking_until = 0.0
+
+    def replay_since(
+        self, last_event_id: int, client_name: str
+    ) -> list[tuple[int, str, dict[str, Any]]]:
+        now = time.monotonic()
+        replay: list[tuple[int, str, dict[str, Any]]] = []
+        for event_id, ts, event, data, phone_data in self._recent_sse_events:
+            if event_id <= last_event_id:
+                continue
+            if now - ts > SSE_REPLAY_TTL_SEC:
+                continue
+            payload = (
+                phone_data
+                if phone_data is not None and client_name == "phone"
+                else data
+            )
+            replay.append((event_id, event, payload))
+        return replay
 
     def is_speaking(self) -> bool:
         return (
@@ -212,29 +245,74 @@ class Broker:
             or time.monotonic() < self.speaking_until
         )
 
+    def _enqueue_subscriber(
+        self,
+        q: asyncio.Queue[tuple[str, dict[str, Any], int]],
+        item: tuple[str, dict[str, Any], int],
+    ) -> None:
+        try:
+            q.put_nowait(item)
+            return
+        except asyncio.QueueFull:
+            pass
+        # 購読者をここで除去するとpresenceのカウントとずれるため、
+        # 除去はせず、重要でない最古のイベントを捨てる。切断処理は
+        # ストリーム側のfinallyに一本化する。
+        items: list[tuple[str, dict[str, Any], int]] = []
+        while True:
+            try:
+                items.append(q.get_nowait())
+            except asyncio.QueueEmpty:
+                break
+        drop_idx = next(
+            (i for i, it in enumerate(items) if it[0] not in IMPORTANT_EVENTS),
+            None,
+        )
+        if drop_idx is None:
+            if item[0] not in IMPORTANT_EVENTS:
+                # 全て重要イベントの場合は重要イベントを捨てず新規を落とす
+                for it in items:
+                    try:
+                        q.put_nowait(it)
+                    except asyncio.QueueFull:
+                        pass
+                return
+            drop_idx = 0
+        del items[drop_idx]
+        for it in items:
+            try:
+                q.put_nowait(it)
+            except asyncio.QueueFull:
+                pass
+        try:
+            q.put_nowait(item)
+        except asyncio.QueueFull:
+            pass
+
     async def broadcast(
         self,
         event: str,
         data: dict[str, Any],
         phone_data: dict[str, Any] | None = None,
     ) -> None:
+        self._sse_seq += 1
+        event_id = self._sse_seq
+        self._recent_sse_events.append(
+            (
+                event_id,
+                time.monotonic(),
+                event,
+                dict(data),
+                dict(phone_data) if phone_data is not None else None,
+            )
+        )
         for q, client_name in list(self.subscribers.items()):
             payload = (
                 phone_data
                 if phone_data is not None and client_name == "phone"
                 else data
             )
-            try:
-                q.put_nowait((event, payload))
-            except asyncio.QueueFull:
-                # 購読者をここで除去するとpresenceのカウントとずれるため、
-                # 除去はせず最古のイベントを捨てて最新を入れる。切断処理は
-                # ストリーム側のfinallyに一本化する。
-                try:
-                    q.get_nowait()
-                    q.put_nowait((event, payload))
-                except (asyncio.QueueEmpty, asyncio.QueueFull):
-                    pass
+            self._enqueue_subscriber(q, (event, payload, event_id))
 
     def seen_turn(self, turn_id: str | None) -> bool:
         if not turn_id:
@@ -266,6 +344,9 @@ class Broker:
     async def stop_all(self) -> None:
         self.generation_id += 1
         self.speaking_until = 0.0
+        synth_task = self._synth_task
+        if synth_task is not None and not synth_task.done():
+            synth_task.cancel()
         while not self.tts_queue.empty():
             try:
                 self.tts_queue.get_nowait()
@@ -325,7 +406,15 @@ class Broker:
                 wav_name = f"utter_{seq}_{int(time.time() * 1000)}.wav"
                 wav_path = WAV_DIR / wav_name
                 await self.broadcast("status", {"state": "speaking"})
-                await self._synthesize_with_retry(chunk.speech_text, wav_path, preset_id)
+                synth_task = asyncio.create_task(
+                    self._synthesize_with_retry(chunk.speech_text, wav_path, preset_id)
+                )
+                self._synth_task = synth_task
+                try:
+                    await synth_task
+                finally:
+                    if self._synth_task is synth_task:
+                        self._synth_task = None
                 if gen != self.generation_id:
                     wav_path.unlink(missing_ok=True)
                     continue
@@ -356,6 +445,14 @@ class Broker:
                         "playback_speed": cfg.playback_speed,
                     },
                 )
+            except asyncio.CancelledError:
+                if gen == self.generation_id:
+                    raise
+                # stop_all()による合成キャンセルはworkerを死なせない
+                try:
+                    wav_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
             except Exception as e:
                 await self.broadcast("error", {"message": f"TTSエラー: {e}"})
                 await self.broadcast("status", {"state": "idle"})
@@ -625,13 +722,28 @@ async def jiritsu_worker() -> None:
 
 
 async def _sse_stream(request: Request, client_name: str):
-    q: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(maxsize=100)
+    replay: list[tuple[int, str, dict[str, Any]]] = []
+    try:
+        last_event_id_raw = (
+            request.headers.get("Last-Event-ID")
+            or request.headers.get("last-event-id")
+        )
+    except Exception:
+        last_event_id_raw = None
+    if last_event_id_raw is not None:
+        try:
+            replay = broker.replay_since(int(last_event_id_raw), client_name)
+        except (TypeError, ValueError):
+            replay = []
+    q: asyncio.Queue[tuple[str, dict[str, Any], int]] = asyncio.Queue(maxsize=100)
     broker.subscribers[q] = client_name
     router.on_sse_connect(client_name)
     await broker.broadcast("route_changed", router.snapshot())
 
     async def stream():
         try:
+            for event_id, ev, data in replay:
+                yield f"id: {event_id}\nevent: {ev}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
             yield f"event: status\ndata: {json.dumps({'state': 'idle'})}\n\n"
             yield f"event: route_changed\ndata: {json.dumps(router.snapshot())}\n\n"
             yield f"event: voice_changed\ndata: {json.dumps(_voice_payload(for_phone=client_name == 'phone'), ensure_ascii=False)}\n\n"
@@ -642,8 +754,8 @@ async def _sse_stream(request: Request, client_name: str):
                 if await request.is_disconnected():
                     break
                 try:
-                    ev, data = await asyncio.wait_for(q.get(), timeout=15.0)
-                    yield f"event: {ev}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+                    ev, data, event_id = await asyncio.wait_for(q.get(), timeout=15.0)
+                    yield f"id: {event_id}\nevent: {ev}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
         finally:
@@ -652,6 +764,21 @@ async def _sse_stream(request: Request, client_name: str):
             await broker.broadcast("route_changed", router.snapshot())
 
     return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+async def _handle_playback_finished() -> dict[str, Any]:
+    # 再生終了通知として扱う: 推定していた再生終了時刻を現在時刻まで戻す。
+    # 通知が来ない場合は従来の推定時刻のまま（フォールバックとして残す）。
+    now = time.monotonic()
+    try:
+        broker.speaking_until = min(broker.speaking_until, now)
+    except Exception:
+        try:
+            broker.speaking_until = now
+        except Exception:
+            pass
+    await broker.broadcast("playback_finished", {})
+    return {"ok": True}
 
 
 def _serve_wav(filename: str) -> FileResponse:
@@ -667,6 +794,87 @@ def _serve_wav(filename: str) -> FileResponse:
 # ============================================================
 # 1) Port 8765: PCビューア専用 (127.0.0.1 のみ)
 # ============================================================
+def _mask_token_in_text(text: str) -> str:
+    if "token=" not in text.lower():
+        return text
+    out: list[str] = []
+    lower = text.lower()
+    i = 0
+    while True:
+        j = lower.find("token=", i)
+        if j < 0:
+            out.append(text[i:])
+            break
+        value_start = j + len("token=")
+        end = value_start
+        while end < len(text) and not text[end].isspace() and text[end] not in "&\"',)]}":
+            end += 1
+        out.append(text[i:value_start])
+        # msg側の "%s" 等の書式指定子はマスクすると args との不整合で
+        # ログ出力時に例外になるため、そのまま残す（実値はargs側でマスクされる）
+        if "%" in text[value_start:end]:
+            out.append(text[value_start:end])
+        elif end > value_start:
+            out.append("***")
+        i = end
+    return "".join(out)
+
+
+def _mask_token_in_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _mask_token_in_text(value)
+    if isinstance(value, tuple):
+        return tuple(_mask_token_in_value(v) for v in value)
+    if isinstance(value, list):
+        return [_mask_token_in_value(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _mask_token_in_value(v) for k, v in value.items()}
+    return value
+
+
+# _TokenRedactor: record.args は件数・型を保ったまま各要素をマスクする。
+# args=() 化すると uvicorn AccessFormatter（argsの要素数前提）と不整合になるため、
+# msg側も併せてマスクしつつ、書式指定子（%s等）は壊さない。
+if "_TokenRedactor" in globals():
+
+    def _token_redactor_filter(self, record):  # type: ignore[no-untyped-def]
+        try:
+            if isinstance(record.msg, str):
+                record.msg = _mask_token_in_text(record.msg)
+            if record.args:
+                record.args = _mask_token_in_value(record.args)
+        except Exception:
+            pass
+        return True
+
+    _TokenRedactor.filter = _token_redactor_filter  # type: ignore[method-assign]
+
+
+# shutdown時の tts.force_kill_all() 重複呼び出し対策:
+# tts.close() 内部でも force_kill_all() を呼ぶため、連続する重複呼び出しは1回に抑える。
+# 次に ensure_ready() が呼ばれたら再度呼び出し可能に戻す。
+try:
+    _orig_force_kill_all = tts.force_kill_all
+    _force_kill_state: dict[str, bool] = {"done": False}
+
+    def _force_kill_all_once(*args: Any, **kwargs: Any) -> Any:
+        if _force_kill_state["done"]:
+            return None
+        _force_kill_state["done"] = True
+        return _orig_force_kill_all(*args, **kwargs)
+
+    tts.force_kill_all = _force_kill_all_once  # type: ignore[method-assign]
+    _orig_ensure_ready = tts.ensure_ready
+
+    async def _ensure_ready_reset(*args: Any, **kwargs: Any) -> Any:
+        _force_kill_state["done"] = False
+        return await _orig_ensure_ready(*args, **kwargs)
+
+    tts.ensure_ready = _ensure_ready_reset  # type: ignore[method-assign]
+except Exception:
+    pass
+
+
 @asynccontextmanager
 async def local_lifespan(_app: FastAPI):
     WAV_DIR.mkdir(parents=True, exist_ok=True)
@@ -703,6 +911,13 @@ async def local_health(request: Request):
         "route": router.snapshot(),
         "dist_ready": DIST_DIR.exists(),
     }
+
+
+@local_app.post("/api/playback_finished")
+async def local_playback_finished(request: Request):
+    if not _is_localhost(_client_ip(request)):
+        raise HTTPException(status_code=403, detail="Localhost only")
+    return await _handle_playback_finished()
 
 
 @local_app.get("/api/local-auth")
@@ -1152,6 +1367,12 @@ async def phone_stop(request: Request, authorization: str | None = Header(defaul
     jiritsu.note_user_activity(time.monotonic())
     await broker.stop_all()
     return {"ok": True}
+
+
+@phone_app.post("/api/playback_finished")
+async def phone_playback_finished(request: Request, authorization: str | None = Header(default=None)):
+    _require_phone_auth_or_cookie(request, authorization)
+    return await _handle_playback_finished()
 
 
 @phone_app.post("/api/approval/{approval_id}/respond")

@@ -62,6 +62,7 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 | POST | `/api/avatar` | local_token |
 | GET | `/api/avatars/{avatar_id}` | local_token |
 | GET | `/api/avatars/{avatar_id}/files/{rel_path:path}` | local_token |
+| POST | `/api/playback_finished` | localhost |
 
 ### muse（8766）
 
@@ -82,6 +83,7 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 | GET | `/api/health` | phone_token |
 | POST | `/api/heartbeat` | phone_token |
 | POST | `/api/playback_started` | phone_token |
+| POST | `/api/playback_finished` | phone_token_or_cookie |
 | GET | `/api/events` | phone_token_or_cookie |
 | GET | `/api/wav/{filename}` | phone_token_or_cookie |
 | GET | `/api/voice` | phone_token_or_cookie |
@@ -127,6 +129,8 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
   L3は音声応答不可（サーバ側でも403）。期限切れ410、確定済み409。
 - `POST /api/playback_started`（phone）: `{seq}`（正の整数必須、他は400）
   → `playback_started` 配信。WebViewビューアの口パク同期用。
+- `POST /api/playback_finished`（local/phone）: リクエスト本文は使わない
+  → `playback_finished` 配信（payloadは空 `{}`）。WebViewビューアの口パク同期用。
 - `POST /api/heartbeat`（phone）: 本文任意 `{muted?,playing?}` → routeスナップショット＋`jiritsu`。
 - `GET /api/route` → `{override,target,pc_online,phone_online,phone_muted,phone_playing}`。
   `POST /api/route` は `{mode: auto|pc|phone|mute}`。
@@ -161,11 +165,12 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 | `approval_request` | id, title, detail, level, code, expires_at, status | code を含む（下記注意） |
 | `approval_resolved` | id, status, level, via | status は確定結果 |
 | `playback_started` | seq | スマホ実再生開始。口パク同期用 |
+| `playback_finished` | （空 `{}`） | スマホ実再生終了。口パク同期用 |
 
 スマホネイティブが処理するイベント: status / subtitle / route_changed /
 voice_changed / jiritsu_changed / stop / speak / approval_request /
 approval_resolved / error。
-`avatar_changed` と `playback_started` は WebView内ビューア向けで、
+`avatar_changed` と `playback_started` と `playback_finished` は WebView内ビューア向けで、
 ネイティブは意図的に無視する（既知の差異: PC側でアバターを切り替えても
 スマホの選択表示は追従しない）。
 

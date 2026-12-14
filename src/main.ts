@@ -5,6 +5,8 @@ import { initBridgeUI, type SpeakEventData } from "./bridgeClient";
 import { initAvatarMotions } from "./avatarMotions";
 
 const statusEl = document.getElementById("status") as HTMLElement;
+const embedPhone =
+  new URLSearchParams(window.location.search).get("embed") === "phone";
 function setStatus(text: string, error = false) {
   statusEl.textContent = text;
   statusEl.classList.toggle("error", error);
@@ -278,8 +280,7 @@ async function main() {
   }
   refreshHandPoseButtons();
   let lastHandPoseMs = 0;
-  function applyHandPose() {
-    const nowMs = performance.now();
+  function applyHandPose(nowMs: number) {
     const handDtMs = lastHandPoseMs
       ? Math.min(100, nowMs - lastHandPoseMs)
       : 16;
@@ -426,6 +427,7 @@ async function main() {
     return applied;
   }
   async function pollCue() {
+    if (embedPhone || document.hidden) return;
     try {
       const r = await fetch(`${import.meta.env.BASE_URL}cue.json?t=${Date.now()}`, {
         cache: "no-store",
@@ -449,8 +451,12 @@ async function main() {
       );
     }
   }
-  setInterval(pollCue, 1000);
-  void pollCue();
+  if (!embedPhone) {
+    setInterval(() => {
+      if (!document.hidden) void pollCue();
+    }, 1000);
+    if (!document.hidden) void pollCue();
+  }
 
   // ---- audio reaction (stage 3) ----
   const audioBtn = document.getElementById("audio-toggle") as HTMLButtonElement;
@@ -1044,7 +1050,7 @@ async function main() {
   // WAV 先読み。再生キューは文ごとに直列なので、取得を再生開始時まで
   // 遅らせるとスマホ側の再生開始に対して口パク・モーションが取得分だけ
   // 遅れる（連続文の後半で目立つ）。キュー投入時点で取得を始めておく。
-  const wavPrefetch = new Map<number, Promise<ArrayBuffer>>();
+  const wavPrefetch = new Map<number, Promise<AudioBuffer>>();
   function prefetchWav(item: SpeakEventData) {
     // speak は seq 順に届く。新着 seq が再生開始済み seq 以下なら
     // ブリッジ再起動で seq が振り直されたとみなし、追いつき判定を戻す。
@@ -1055,10 +1061,13 @@ async function main() {
     }
     if (!item.wav_url || wavPrefetch.has(item.seq)) return;
     const url = item.wav_url;
-    const p = fetch(`${url}?t=${Date.now()}`, { cache: "no-store" }).then(async (r) => {
+    const p = (async (): Promise<AudioBuffer> => {
+      const r = await fetch(`${url}?t=${Date.now()}`, { cache: "no-store" });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.arrayBuffer();
-    });
+      const arrayBuf = await r.arrayBuffer();
+      if (!voiceCtx) voiceCtx = new AudioContext();
+      return voiceCtx.decodeAudioData(arrayBuf);
+    })();
     // 使われないまま失敗しても未処理 rejection にしない（使用時に再throw）
     p.catch(() => {});
     wavPrefetch.set(item.seq, p);
@@ -1172,10 +1181,15 @@ async function main() {
               },
             );
           // 先読みが一時的な失敗だった場合は再生時点で取り直す
-          const wavBuf = prefetched
-            ? await prefetched.catch(() => fetchWav())
-            : await fetchWav();
-          const buf = await ctx.decodeAudioData(wavBuf);
+          let buf: AudioBuffer | null = null;
+          if (prefetched) {
+            try {
+              buf = await prefetched;
+            } catch {
+              buf = null;
+            }
+          }
+          if (!buf) buf = await ctx.decodeAudioData(await fetchWav());
           if (
             mySeq !== voicePlaySeq ||
             (item.target === "phone" && item.seq < latestPhoneStartedSeq)
@@ -1224,6 +1238,7 @@ async function main() {
           const finish = () => {
             if (settled) return;
             settled = true;
+            wavPrefetch.delete(item.seq);
             if (voice.finishPending === finish) voice.finishPending = null;
             if (safetyTimer !== null) window.clearTimeout(safetyTimer);
             if (voice.source === src) {
@@ -1353,16 +1368,19 @@ async function main() {
     listEl.appendChild(row);
     rows.set(id, dd);
   }
-  setInterval(() => {
-    for (const [id, dd] of rows) dd.textContent = player.getParameter(id).toFixed(2);
-    const playing = motion.activeMotion();
-    for (const m of motionButtons) {
-      m.btn.classList.toggle(
-        "playing",
-        playing !== null && playing.group === m.group && playing.index === m.index,
-      );
-    }
-  }, 120);
+  if (!embedPhone) {
+    setInterval(() => {
+      if (document.hidden) return;
+      for (const [id, dd] of rows) dd.textContent = player.getParameter(id).toFixed(2);
+      const playing = motion.activeMotion();
+      for (const m of motionButtons) {
+        m.btn.classList.toggle(
+          "playing",
+          playing !== null && playing.group === m.group && playing.index === m.index,
+        );
+      }
+    }, 120);
+  }
 
   // ---- test hooks ----
   const w = window as unknown as Record<string, unknown>;
@@ -1499,7 +1517,7 @@ async function main() {
     }
     if (!cubismSolo) {
       for (const [id, v] of active) player.setParameter(id, v);
-      if (!freeze) applyHandPose();
+      if (!freeze) applyHandPose(now);
     }
     if (!cubismSolo && freeze && pose && POSES[pose]) {
       for (const [id, v] of Object.entries(POSES[pose])) player.setParameter(id, v);
