@@ -14,6 +14,8 @@ interface MotionFrame {
 }
 interface MotionDecl {
   label: string;
+  /** 動作の説明（対応表）。チップのツールチップと参照用 */
+  description?: string;
   frames?: MotionFrame[];
   frameMs?: number;
   holdMs?: number;
@@ -35,6 +37,10 @@ interface AvatarDecl {
   baseNoArms?: string;
   motions: Record<string, MotionDecl>;
   fallbacks?: Record<string, string>;
+  /** 表情タグ単独の文で引くモーション（表情ID→モーションID）。
+   * Cubism モデルは表情とモーションがセットのため、強い表情だけ
+   * モーションごと再生する。宣言に無い表情は顔だけ変える */
+  expressionMotions?: Record<string, string>;
 }
 interface AvatarIndex {
   avatars: { id: string; label: string; motions: string[] }[];
@@ -43,6 +49,9 @@ interface AvatarIndex {
 export interface AvatarMotions {
   play: (motionId: string) => boolean;
   has: (motionId: string) => boolean;
+  /** 表情タグ単独の文で引くモーションID（宣言 expressionMotions）。
+   * 割り当てが無い・解決できない場合は null */
+  expressionMotion: (expressionId: string) => string | null;
   currentAvatar: () => string | null;
   /** 現在のアバターが Cubism モデルかどうか */
   isCubism: () => boolean;
@@ -71,6 +80,7 @@ export async function initAvatarMotions(
   const noop: AvatarMotions = {
     play: () => false,
     has: () => false,
+    expressionMotion: () => null,
     currentAvatar: () => null,
     isCubism: () => false,
     setCubismExpression: () => {},
@@ -389,7 +399,9 @@ export async function initAvatarMotions(
         const btn = document.createElement("button");
         btn.type = "button";
         btn.textContent = motion.label ?? id;
-        btn.title = id;
+        // 表に出すのは動作名だけ。description（対応表の全文）は
+        // 宣言とブリーフに残し、Muse が参照する用（UI には出さない）。
+        btn.title = motion.label ?? id;
         btn.addEventListener("click", () => void play(id));
         chipsEl.appendChild(btn);
       }
@@ -422,6 +434,10 @@ export async function initAvatarMotions(
       return true;
     },
     has: (motionId) => resolve(motionId) !== null,
+    expressionMotion: (expressionId) => {
+      const mapped = decl?.expressionMotions?.[expressionId];
+      return typeof mapped === "string" ? resolve(mapped) : null;
+    },
     currentAvatar: () => decl?.id ?? null,
     isCubism: () => decl?.kind === "cubism",
     setCubismExpression: (id) => cubism?.setExpression(id),

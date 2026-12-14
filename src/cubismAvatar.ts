@@ -95,6 +95,10 @@ const EXPRESSIONS: Record<string, Record<string, number>> = {
     ParamMouthForm: -0.5, ParamTere: 1,
   },
   relieved: { ParamEyeLSmile: 0.5, ParamEyeRSmile: 0.5, ParamMouthForm: 0.6, ParamTere: 0.2 },
+  shy: {
+    ParamBrowLAngle: 0.5, ParamBrowRAngle: 0.5,
+    ParamEyeLSmile: 0.4, ParamEyeRSmile: 0.4, ParamMouthForm: 0.4, ParamTere: 1,
+  },
 };
 
 // 頷き等のタグ動作: 開始からの経過でパラメータへ加算する波形。
@@ -197,6 +201,17 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     });
   };
 
+  // 待機以外のモーション再生中かどうか。優先度は待機=1、通常モーション=2
+  // （playMotion / ensureIdle 参照）。予約中も再生間近として扱う。
+  const motionActing = (): boolean => {
+    const state = model?.internalModel?.motionManager?.state;
+    if (!state) return false;
+    return (
+      (typeof state.currentPriority === "number" && state.currentPriority > 1) ||
+      (typeof state.reservedPriority === "number" && state.reservedPriority > 1)
+    );
+  };
+
   const applyParams = () => {
     if (!model) return;
     ensureIdle();
@@ -209,9 +224,18 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
         // モデルに無いパラメータは無視
       }
     };
-    // 表情は目標値へ滑らかに寄せる（瞬時切替だと顔が跳ぶ）
+    // Cubism モーションは表情とセットで作られている（ハルで実機確認）。
+    // 再生中は表情タグの上書きを止めてモーション側の顔をそのまま出し、
+    // 終了後に表情タグの顔へ戻す。モーションが無い文では従来通り
+    // 表情タグで顔を作る。差分アバター側は表情＋モーション組み合わせのまま。
+    const acting = motionActing();
+    // 表情は目標値へ滑らかに寄せる（瞬時切替だと顔が跳ぶ）。
+    // 再生中は一切書かない（0 を書くとモーション側の顔を潰す）。
+    // exprValues は凍結し、終了後にそのまま表情タグの顔へ戻る。
     const targets = expression ? (EXPRESSIONS[expression] ?? {}) : {};
-    const keys = new Set([...Object.keys(targets), ...exprValues.keys()]);
+    const keys = acting
+      ? new Set<string>()
+      : new Set([...Object.keys(targets), ...exprValues.keys()]);
     for (const id of keys) {
       const target = targets[id] ?? 0;
       const cur = exprValues.get(id) ?? 0;
@@ -231,18 +255,22 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     gaze.y += (gt.y - gaze.y) * 0.14;
     // 視線は毎フレーム適用する（0へ戻る過程で凍結させない）。
     // 頷き等のタグ動作は視線の角度へ加算する。
-    const offsets: Record<string, number> = {
-      ParamEyeBallX: gaze.x,
-      ParamEyeBallY: gaze.y,
-      ParamAngleX: gaze.x * 18,
-      ParamAngleY: gaze.y * 12,
-    };
+    // 視線の顔角度もモーション再生中は書かない（モーションの首の動きを
+    // 潰さないため）。目玉だけは追従を続ける。
+    const offsets: Record<string, number> = acting
+      ? { ParamEyeBallX: gaze.x, ParamEyeBallY: gaze.y }
+      : {
+          ParamEyeBallX: gaze.x,
+          ParamEyeBallY: gaze.y,
+          ParamAngleX: gaze.x * 18,
+          ParamAngleY: gaze.y * 12,
+        };
     if (tagMotion) {
       const def = TAG_MOTIONS[tagMotion.id];
       const t = (performance.now() - tagMotion.startedAt) / def.ms;
       if (t >= 1) {
         tagMotion = null;
-      } else {
+      } else if (!acting) {
         for (const [id, v] of Object.entries(def.apply(t))) {
           offsets[id] = (offsets[id] ?? 0) + v;
         }

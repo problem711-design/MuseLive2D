@@ -11,6 +11,7 @@ EXPRESSION_MAP = {
     "surprised": "surprised",
     "nervous": "nervous",
     "relieved": "relieved",
+    "shy": "shy",
     "normal": "normal",
 }
 

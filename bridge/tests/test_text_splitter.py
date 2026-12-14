@@ -136,6 +136,10 @@ class DeclaredMotionTagTest(unittest.TestCase):
         tags, _ = parse_tags("[haru_m01]本文だぜ", ["Haru_M01"])
         self.assertEqual(tags["motion"], "Haru_M01")
 
+    def test_shy_expression_tag(self):
+        tags, _ = parse_tags("[shy]照れるぜ", self.HARU_IDS)
+        self.assertEqual(tags["expression"], "shy")
+
     def test_invalid_declared_ids_ignored(self):
         tags, _ = parse_tags("[nod]うん", ["nod", "BAD ID!", "../evil", 12, None])
         # 既存辞書の nod -> Nod が上書きされない

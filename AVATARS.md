@@ -117,3 +117,32 @@ Cubism Core は Live2D 社のプロプライエタリ・ランタイムのため
 ただし素材そのものの再配布はしない（上記のローカル配置方式）。
 SDK の出版許諾契約も一般ユーザー・小規模事業者は免除される
 （拡張性アプリケーションを除く）。
+
+### モーション説明と意味タグの割り当て
+
+`motions.<id>.description` に動作の説明を持てる（対応表）。
+ビューアのモーションチップ（ツールチップ含む）に出すのは
+動作名 `label` だけ。`description` の全文は UI には出さず、
+宣言とブリーフ（`~/workspace/chat-briefs/muse-talk.md`）に残して
+Muse が番号と動きを確認する用に引く。ハル（受付）の1〜26番は
+実機確認した対応表を宣言に登録済み
+（`public/avatars/haru-greeter/avatar.json`）。
+
+Cubism モデルは表情とモーションがセットで作られているため、
+モーション再生中は表情タグのパラメータ上書きを止めて
+モーション側の顔をそのまま出す（視線の顔角度・頷き等の波形も同様。
+目玉追従と口パクは続ける）。モーションが無い文では表情タグで顔を作る。
+差分アバターは従来通り表情＋モーションの組み合わせ。
+
+意味タグの割り当ては宣言で持つ:
+
+- `fallbacks`: 腕モーションタグ（共通語彙）→ そのアバターの近似モーション。
+  ハルは `thinking→haru-m03`、`clasped→haru-m23`、`point-front→haru-m06`、
+  `thumbs-up→haru-m22`、`guts→haru-m21`、`wave/stretch→haru-m12`、
+  `salute→haru-m08`。等価物が無いもの（ピース系）は割り当てず無再生。
+- `expressionMotions`: 表情タグ単独（モーション指定なし）の文で引く
+  モーション。ハルは `laugh→haru-m21`、`angry→haru-m24`、`sad→haru-m26`、
+  `surprised→haru-m05`、`shy→haru-m18`。頻出する穏やかな表情
+  （`smile` / `relieved` / `nervous`）は割り当てず顔だけ変える。
+
+番号指定（`[haru-m12]` 等）は従来通りそのまま使える。

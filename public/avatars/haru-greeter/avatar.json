@@ -12,112 +12,155 @@
  "motions": {
   "haru-idle": {
    "label": "待機",
-   "cubismIndex": 0
+   "cubismIndex": 0,
+   "description": "待機モーション。モーション終了後はここへ戻る"
   },
   "haru-m01": {
-   "label": "モーション1",
-   "cubismIndex": 1
+   "label": "1 待機ほぼ同じ",
+   "cubismIndex": 1,
+   "description": "ほぼ待機モーションと一緒。カット可能"
   },
   "haru-m02": {
-   "label": "モーション2",
-   "cubismIndex": 2
+   "label": "2 姿勢を正す",
+   "cubismIndex": 2,
+   "description": "姿勢を正す（手は後ろに回す）"
   },
   "haru-m03": {
-   "label": "モーション3",
-   "cubismIndex": 3
+   "label": "3 腕組み考え・困り",
+   "cubismIndex": 3,
+   "description": "腕を組んで考える。やや困り顔"
   },
   "haru-m04": {
-   "label": "モーション4",
-   "cubismIndex": 4
+   "label": "4 腕組み考え・真剣",
+   "cubismIndex": 4,
+   "description": "腕を組んで考える。真剣な顔"
   },
   "haru-m05": {
-   "label": "モーション5",
-   "cubismIndex": 5
+   "label": "5 少し驚く",
+   "cubismIndex": 5,
+   "description": "少し驚く。おっ、くらい"
   },
   "haru-m06": {
-   "label": "モーション6",
-   "cubismIndex": 6
+   "label": "6 右手で案内・提案",
+   "cubismIndex": 6,
+   "description": "「こちらはいかがですか」というような提案をするイメージ。右手で案内する感じ"
   },
   "haru-m07": {
-   "label": "モーション7",
-   "cubismIndex": 7
+   "label": "7 左手で案内・提案",
+   "cubismIndex": 7,
+   "description": "6番と同じ左手で案内する感じ"
   },
   "haru-m08": {
-   "label": "モーション8",
-   "cubismIndex": 8
+   "label": "8 笑顔でお辞儀",
+   "cubismIndex": 8,
+   "description": "笑顔でお辞儀。手を組みなおす"
   },
   "haru-m09": {
-   "label": "モーション9",
-   "cubismIndex": 9
+   "label": "9 お辞儀",
+   "cubismIndex": 9,
+   "description": "手は組みなおさず、そのままお辞儀"
   },
   "haru-m10": {
-   "label": "モーション10",
-   "cubismIndex": 10
+   "label": "10 びっくり→安心",
+   "cubismIndex": 10,
+   "description": "びっくりして思わず目をつむる。その後安心する"
   },
   "haru-m11": {
-   "label": "モーション11",
-   "cubismIndex": 11
+   "label": "11 腕組み考え・短め",
+   "cubismIndex": 11,
+   "description": "腕を組んで考える。3、4よりも短めの間をおいて目をつむる"
   },
   "haru-m12": {
-   "label": "モーション12",
-   "cubismIndex": 12
+   "label": "12 両手振って否定",
+   "cubismIndex": 12,
+   "description": "両手を挙げて軽く振り、困り顔で否定"
   },
   "haru-m13": {
-   "label": "モーション13",
-   "cubismIndex": 13
+   "label": "13 驚き→不思議",
+   "cubismIndex": 13,
+   "description": "少し驚いた後、不思議そうな顔"
   },
   "haru-m14": {
-   "label": "モーション14",
-   "cubismIndex": 14
+   "label": "14 不思議そうに覗く",
+   "cubismIndex": 14,
+   "description": "不思議そうな顔でのぞき込む"
   },
   "haru-m15": {
-   "label": "モーション15",
-   "cubismIndex": 15
+   "label": "15 腕組み笑顔ゆらゆら",
+   "cubismIndex": 15,
+   "description": "腕を組んで笑顔。頭を少しゆらゆらする"
   },
   "haru-m16": {
-   "label": "モーション16",
-   "cubismIndex": 16
+   "label": "16 顎に手・困り考え",
+   "cubismIndex": 16,
+   "description": "手を顎に当て、困った顔で考える"
   },
   "haru-m17": {
-   "label": "モーション17",
-   "cubismIndex": 17
+   "label": "17 照れ・間あり",
+   "cubismIndex": 17,
+   "description": "手を後ろに回し、顔を赤くして照れる。「何か言われた」ような間がある"
   },
   "haru-m18": {
-   "label": "モーション18",
-   "cubismIndex": 18
+   "label": "18 照れ・間なし",
+   "cubismIndex": 18,
+   "description": "手を後ろに回し、顔を赤くして照れる。17のような間がない"
   },
   "haru-m19": {
-   "label": "モーション19",
-   "cubismIndex": 19
+   "label": "19 照れ・もじもじ",
+   "cubismIndex": 19,
+   "description": "顔を赤くして照れる。手は前のまま。少し体を振ってもじもじする"
   },
   "haru-m20": {
-   "label": "モーション20",
-   "cubismIndex": 20
+   "label": "20 腕組み困り悩む",
+   "cubismIndex": 20,
+   "description": "腕を組んで困り顔。そのまま少し悩む"
   },
   "haru-m21": {
-   "label": "モーション21",
-   "cubismIndex": 21
+   "label": "21 上下して喜ぶ",
+   "cubismIndex": 21,
+   "description": "体と腕を上下して喜ぶ"
   },
   "haru-m22": {
-   "label": "モーション22",
-   "cubismIndex": 22
+   "label": "22 笑顔で喜ぶ・了解",
+   "cubismIndex": 22,
+   "description": "腕を後ろに回して、笑顔で喜ぶ。「わかりました！」って感じ"
   },
   "haru-m23": {
-   "label": "モーション23",
-   "cubismIndex": 23
+   "label": "23 同意・そうなんですね",
+   "cubismIndex": 23,
+   "description": "少し姿勢を正した後に笑顔で手を前に組みなおす。接客などで「そうなんですね」等と同意するイメージ"
   },
   "haru-m24": {
-   "label": "モーション24",
-   "cubismIndex": 24
+   "label": "24 驚き→怒り",
+   "cubismIndex": 24,
+   "description": "少しびっくりした後に怒った顔。「ダメですよ！」って感じ"
   },
   "haru-m25": {
-   "label": "モーション25",
-   "cubismIndex": 25
+   "label": "25 驚き→微笑ましい",
+   "cubismIndex": 25,
+   "description": "少しびっくりした後に笑顔。思いがけず良いものでも見つけたような、どちらかというと「微笑ましい」感じ"
   },
   "haru-m26": {
-   "label": "モーション26",
-   "cubismIndex": 26
+   "label": "26 驚き→悲しみ→戻る",
+   "cubismIndex": 26,
+   "description": "少しびっくりした後に一瞬悲しそうな顔をしてニュートラルに戻る。「しょうがないか」って感じ"
   }
  },
- "fallbacks": {}
+ "fallbacks": {
+  "thinking": "haru-m03",
+  "clasped": "haru-m23",
+  "point-front": "haru-m06",
+  "thumbs-up": "haru-m22",
+  "guts": "haru-m21",
+  "wave": "haru-m12",
+  "stretch": "haru-m12",
+  "salute": "haru-m08"
+ },
+ "expressionMotions": {
+  "laugh": "haru-m21",
+  "angry": "haru-m24",
+  "sad": "haru-m26",
+  "surprised": "haru-m05",
+  "shy": "haru-m18"
+ }
 }

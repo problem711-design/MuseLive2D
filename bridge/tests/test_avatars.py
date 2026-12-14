@@ -36,6 +36,31 @@ class LoadDeclarationTest(unittest.TestCase):
             self.assertIsNotNone(decl)
             self.assertEqual(sorted(decl["motions"].keys()), ["haru-idle", "haru-m01"])
 
+    def test_description_and_expression_motions_kept(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self._write_decl(Path(td), {
+                "id": "haru-greeter",
+                "kind": "cubism",
+                "motions": {
+                    "haru-m03": {
+                        "label": "3 腕組み考え・困り",
+                        "description": "腕を組んで考える。やや困り顔",
+                        "cubismIndex": 3,
+                    },
+                },
+                "fallbacks": {"thinking": "haru-m03"},
+                "expressionMotions": {"angry": "haru-m03"},
+            })
+            decl = avatars._load_declaration(d)
+            self.assertIsNotNone(decl)
+            self.assertEqual(
+                decl["motions"]["haru-m03"]["description"],
+                "腕を組んで考える。やや困り顔",
+            )
+            self.assertEqual(decl["expressionMotions"], {"angry": "haru-m03"})
+            self.assertEqual(avatars.resolve_motion(decl, "thinking"), "haru-m03")
+            self.assertIsNone(avatars.resolve_motion(decl, "peace-chest"))
+
     def test_frame_motions_still_kept(self):
         with tempfile.TemporaryDirectory() as td:
             d = self._write_decl(Path(td), {

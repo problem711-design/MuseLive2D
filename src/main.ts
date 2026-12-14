@@ -937,6 +937,15 @@ async function main() {
       }
       if (!played && item.pose != null && avatarMotions.has(item.pose)) {
         avatarMotions.play(item.pose);
+        played = true;
+      }
+      // Cubism は表情とモーションがセット。モーション指定が無い文で
+      // 強い表情タグが来たら、宣言 expressionMotions の割り当てを引く
+      // （smile 等の穏やかな表情は割り当てが無く顔だけ変わる）。
+      // 再生中は表情タグの上書きが止まるため、モーション側の顔が出る。
+      if (!played && item.expression != null && item.expression !== "normal") {
+        const mapped = avatarMotions.expressionMotion(item.expression);
+        if (mapped) avatarMotions.play(mapped);
       }
       return;
     }
