@@ -298,7 +298,7 @@ class ChatVoiceMapTest(unittest.TestCase):
         )
         self.assertEqual(
             resolve_chat_voice(cfg, "a89ececf-f01d-446f-a023-3dda84a5c6d0"),
-            {"preset": "muse-male"},
+            {"preset": "muse-male-low"},
         )
         # 音声窓口・未知チャットは紐付け無し（選択中の声）
         self.assertIsNone(

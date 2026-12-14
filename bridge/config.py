@@ -242,10 +242,10 @@ class BridgeConfig:
         default_factory=lambda: {
             # メインチャット: 女性ボイス固定（後輩）
             "43bd52b6-6ccc-4cf4-8db1-27c0050e6fa4": {"preset": "muse"},
-            # 開発系: 男性ボイス固定（生意気な後輩）
-            "a89ececf-f01d-446f-a023-3dda84a5c6d0": {"preset": "muse-male"},  # フリマアプリ開発
-            "dc4e69df-dce5-4596-84f7-6b93dfced8da": {"preset": "muse-male"},  # フリマ画像エディタ開発
-            "952d8fb9-a7f8-4d80-aef2-3150f5e51db5": {"preset": "muse-male"},  # Museと喋る（開発）
+            # 開発系: 低め男性ボイス固定（生意気な後輩、登録済み muse-male-low）
+            "a89ececf-f01d-446f-a023-3dda84a5c6d0": {"preset": "muse-male-low"},  # フリマアプリ開発
+            "dc4e69df-dce5-4596-84f7-6b93dfced8da": {"preset": "muse-male-low"},  # フリマ画像エディタ開発
+            "952d8fb9-a7f8-4d80-aef2-3150f5e51db5": {"preset": "muse-male-low"},  # Museと喋る（開発）
         }
     )
 
