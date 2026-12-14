@@ -251,10 +251,13 @@ class MioTTSEngine:
             await asyncio.sleep(0.5)
         raise RuntimeError(f"TTSサーバの起動待ちがタイムアウトしました: {url}")
 
-    def _current_preset(self) -> dict:
+    def _current_preset(self, preset_id: str | None = None) -> dict:
+        wanted = preset_id or self.current_preset_id
         for p in self.cfg.voice_presets:
-            if p.get("id") == self.current_preset_id:
+            if p.get("id") == wanted:
                 return p
+        if preset_id:  # 未知idは選択中へフォールバック（参照音声と揃える）
+            return self._current_preset()
         return {}
 
     async def _ensure_voicevox(self) -> None:
@@ -318,8 +321,8 @@ class MioTTSEngine:
         out_path.write_bytes(r.content)
         self.last_used_at = time.monotonic()
 
-    async def synthesize_to_wav(self, text: str, out_path: Path) -> None:
-        preset = self._current_preset()
+    async def synthesize_to_wav(self, text: str, out_path: Path, preset_id: str | None = None) -> None:
+        preset = self._current_preset(preset_id)
         if preset.get("engine") == "voicevox":
             try:
                 await self._synthesize_voicevox(
@@ -350,7 +353,7 @@ class MioTTSEngine:
         for idx, llm_cfg in enumerate(attempts):
             payload = {
                 "text": text,
-                "reference": build_tts_reference(self.current_preset_id),
+                "reference": build_tts_reference(preset_id or self.current_preset_id),
                 "llm": {
                     "temperature": llm_cfg["temperature"],
                     "top_p": llm_cfg["top_p"],

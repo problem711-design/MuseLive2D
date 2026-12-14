@@ -27,7 +27,7 @@
       "label": "女性ボイス (Muse)",
       "role": {
         "id": "kouhai",
-        "version": 1,
+        "version": 2,
         "label": "後輩",
         "address_user": "先輩",
         "tone": "ニヒルで口が悪い。長い付き合いで平気で文句を言うが、上司だとは思っている部下。タメ口。"
@@ -37,11 +37,11 @@
       "id": "muse-male",
       "label": "男性ボイス (Muse)",
       "role": {
-        "id": "kouhai",
+        "id": "kouhai-male",
         "version": 1,
-        "label": "後輩",
+        "label": "生意気な後輩",
         "address_user": "先輩",
-        "tone": "ニヒルで口が悪い。長い付き合いで平気で文句を言うが、上司だとは思っている部下。タメ口。"
+        "tone": "生意気な後輩。ニヒルで口が悪く、平気で文句を言うが上司だとは思っている。タメ口。"
       }
     }
   ],
@@ -51,5 +51,13 @@
   "wav_ttl_sec": 300,
   "speak_event_ttl_sec": 60,
   "client_heartbeat_timeout_sec": 35,
-  "playback_speed": 1.08
+  "playback_speed": 1.08,
+  "chat_voice_map": {
+    "43bd52b6-6ccc-4cf4-8db1-27c0050e6fa4": {
+      "preset": "muse"
+    },
+    "a89ececf-f01d-446f-a023-3dda84a5c6d0": {
+      "preset": "muse-male"
+    }
+  }
 }

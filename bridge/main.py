@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from config import (
     BUILTIN_VOICE_IDS,
     current_role,
+    resolve_chat_voice,
     validate_role,
     DIST_DIR,
     PUBLIC_DIR,
@@ -75,6 +76,9 @@ class SpeakRequest(BaseModel):
     handL: str | None = None
     handR: str | None = None
     pose: str | None = None
+    # 発信元チャット（会話ごとの声紐付け用。省略時は選択中の声）
+    chat_id: str | None = None
+    chat_name: str | None = None
 
 
 class RouteRequest(BaseModel):
@@ -189,7 +193,7 @@ MAX_TTS_QUEUE_SIZE = 24
 class Broker:
     def __init__(self) -> None:
         self.subscribers: dict[asyncio.Queue[tuple[str, dict[str, Any]]], str] = {}
-        self.tts_queue: asyncio.Queue[tuple[int, UtteranceChunk, float]] = asyncio.Queue()
+        self.tts_queue: asyncio.Queue[tuple[int, UtteranceChunk, float, str | None, str | None]] = asyncio.Queue()
         self.seq = 0
         self.generation_id = 0
         self.recent_turns: deque[str] = deque(maxlen=100)
@@ -240,7 +244,12 @@ class Broker:
         self.recent_turns.append(turn_id)
         return False
 
-    async def enqueue_chunks(self, chunks: list[UtteranceChunk]) -> None:
+    async def enqueue_chunks(
+        self,
+        chunks: list[UtteranceChunk],
+        preset_id: str | None = None,
+        avatar_id: str | None = None,
+    ) -> None:
         gen = self.generation_id
         now = time.monotonic()
         for c in chunks:
@@ -250,7 +259,7 @@ class Broker:
                     self.tts_queue.task_done()
                 except asyncio.QueueEmpty:
                     break
-            await self.tts_queue.put((gen, c, now))
+            await self.tts_queue.put((gen, c, now, preset_id, avatar_id))
 
     async def stop_all(self) -> None:
         self.generation_id += 1
@@ -264,16 +273,18 @@ class Broker:
         await self.broadcast("stop", {"generation": self.generation_id})
         await self.broadcast("status", {"state": "idle"})
 
-    async def _synthesize_with_retry(self, text: str, wav_path: Path) -> None:
+    async def _synthesize_with_retry(
+        self, text: str, wav_path: Path, preset_id: str | None = None
+    ) -> None:
         try:
-            await tts.synthesize_to_wav(text, wav_path)
+            await tts.synthesize_to_wav(text, wav_path, preset_id)
         except Exception:
             await asyncio.sleep(0.3)
-            await tts.synthesize_to_wav(text, wav_path)
+            await tts.synthesize_to_wav(text, wav_path, preset_id)
 
     async def tts_worker(self) -> None:
         while True:
-            gen, chunk, enqueued_at = await self.tts_queue.get()
+            gen, chunk, enqueued_at, preset_id, avatar_id = await self.tts_queue.get()
             self.tts_active = True
             try:
                 if gen != self.generation_id:
@@ -301,12 +312,18 @@ class Broker:
                     )
                     continue
 
+                if avatar_id:
+                    try:
+                        await _set_current_avatar(avatar_id)
+                    except Exception:
+                        pass
+                    avatar_id = None
                 self.seq += 1
                 seq = self.seq
                 wav_name = f"utter_{seq}_{int(time.time() * 1000)}.wav"
                 wav_path = WAV_DIR / wav_name
                 await self.broadcast("status", {"state": "speaking"})
-                await self._synthesize_with_retry(chunk.speech_text, wav_path)
+                await self._synthesize_with_retry(chunk.speech_text, wav_path, preset_id)
                 if gen != self.generation_id:
                     wav_path.unlink(missing_ok=True)
                     continue
@@ -879,8 +896,17 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
         "subtitle",
         {"turn_id": req.turn_id or str(uuid.uuid4()), "role": "muse", "text": display_text},
     )
-    await broker.enqueue_chunks(chunks)
-    return {"ok": True, "chunks": len(chunks)}
+    # 会話紐付けがあればその声（とアバター）で、無ければ選択中の声で喋る。
+    # 選択中プリセット自体は変えない（スマホ側の選択を奪わない）。
+    binding = resolve_chat_voice(cfg, req.chat_id, req.chat_name)
+    preset_id = None
+    avatar_id = None
+    if binding:
+        if binding["preset"] in tts.valid_preset_ids():
+            preset_id = binding["preset"]
+        avatar_id = binding.get("avatar")
+    await broker.enqueue_chunks(chunks, preset_id, avatar_id)
+    return {"ok": True, "chunks": len(chunks), "preset": preset_id or tts.current_preset_id}
 
 
 

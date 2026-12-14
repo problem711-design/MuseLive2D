@@ -26,11 +26,35 @@ BUILTIN_VOICE_IDS: set[str] = set()
 # roleが無いプリセットはこのロールで喋る（ROLE-PACK下書きのkouhai）。
 DEFAULT_ROLE: dict[str, Any] = {
     "id": "kouhai",
-    "version": 1,
+    "version": 2,
     "label": "後輩",
     "address_user": "先輩",
-    "tone": "ニヒルで口が悪い。長い付き合いで平気で文句を言うが、上司だとは思っている部下。タメ口。",
+    "tone": "ニヒルで口が悪い後輩。長い付き合いで平気で文句を言うが、上司だとは思っている。タメ口で、語尾は女性らしい言い回し（だぜ→でしょ、だろ？→だよね？）。",
 }
+
+# 男性ボイスのロール（先輩指定 2026-12-15）: 生意気な後輩。
+MALE_ROLE: dict[str, Any] = {
+    "id": "kouhai-male",
+    "version": 1,
+    "label": "生意気な後輩",
+    "address_user": "先輩",
+    "tone": "生意気な後輩。ニヒルで口が悪く、平気で文句を言うが上司だとは思っている。タメ口。",
+}
+
+# 組込みプリセットの正規ロール（config.jsonの旧role記載より優先し、更新で効かせる）
+BUILTIN_ROLES: dict[str, dict[str, Any]] = {}  # 下で確定
+
+# ずんだもん（VOICEVOX）声のロール（先輩指定 2026-12-15）:
+# ブラック企業の社員で、先輩のことは「社長」と呼ぶ。表示は「部下」。
+ZUNDAMON_ROLE: dict[str, Any] = {
+    "id": "black-shain",
+    "version": 1,
+    "label": "部下",
+    "address_user": "社長",
+    "tone": "よく訓練された社畜従業員。社長（先輩）には従順だが、残業と無茶振りに文句を言いながら働く部下。語尾は「〜なのだ」寄り。",
+}
+
+BUILTIN_ROLES.update({"muse": DEFAULT_ROLE, "muse-male": MALE_ROLE, "zundamon": ZUNDAMON_ROLE})
 
 ROLE_ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 ROLE_LABEL_MAX = 32
@@ -186,7 +210,7 @@ class BridgeConfig:
     voice_presets: list[dict[str, Any]] = field(
         default_factory=lambda: [
             {"id": "muse", "label": "女性ボイス (Muse)", "role": copy.deepcopy(DEFAULT_ROLE)},
-            {"id": "muse-male", "label": "男性ボイス (Muse)", "role": copy.deepcopy(DEFAULT_ROLE)},
+            {"id": "muse-male", "label": "男性ボイス (Muse)", "role": copy.deepcopy(MALE_ROLE)},
             {
                 "id": "zundamon",
                 "label": "ずんだもん (VOICEVOX)",
@@ -194,7 +218,7 @@ class BridgeConfig:
                 # 標準ずんだもん（ノーマル）。/speakers で確認して変更可
                 "speaker_id": 3,
                 "credit": "VOICEVOX:ずんだもん",
-                "role": copy.deepcopy(DEFAULT_ROLE),
+                "role": copy.deepcopy(ZUNDAMON_ROLE),
             },
         ]
     )
@@ -211,6 +235,19 @@ class BridgeConfig:
     # エンジン未起動・失敗時にMioTTSへフォールバックするか。
     # 既定はしない（声が変わると混乱するため。エラー通知のみ）。切替可能。
     voicevox_fallback_to_miotts: bool = False
+    # 会話ごとの声/アバター紐付け（先輩指定 2026-12-15）。
+    # キーはチャットIDまたはチャット名、値は {"preset": 声id, "avatar": アバターid?}。
+    # 紐付けの無い会話（音声窓口含む）は選択中の声に合わせる。
+    chat_voice_map: dict[str, dict[str, str]] = field(
+        default_factory=lambda: {
+            # メインチャット: 女性ボイス固定（後輩）
+            "43bd52b6-6ccc-4cf4-8db1-27c0050e6fa4": {"preset": "muse"},
+            # 開発系: 男性ボイス固定（生意気な後輩）
+            "a89ececf-f01d-446f-a023-3dda84a5c6d0": {"preset": "muse-male"},  # フリマアプリ開発
+            "dc4e69df-dce5-4596-84f7-6b93dfced8da": {"preset": "muse-male"},  # フリマ画像エディタ開発
+            "952d8fb9-a7f8-4d80-aef2-3150f5e51db5": {"preset": "muse-male"},  # Museと喋る（開発）
+        }
+    )
 
 
 @dataclass
@@ -321,12 +358,31 @@ def refresh_voice_presets(cfg: BridgeConfig) -> None:
     for p in cfg.voice_presets:
         normalize_engine_fields(p)
         role = normalized_role_or_none(p.get("role"))
-        if role is not None:
+        if p.get("id") in BUILTIN_ROLES:
+            # 組込み3種は正規ロールで上書き（旧config記載の後輩表示等を更新で直す）
+            p["role"] = copy.deepcopy(BUILTIN_ROLES[p.get("id")])
+        elif role is not None:
             p["role"] = role
-        elif p["id"] in BUILTIN_VOICE_IDS:
+        elif p.get("id") in BUILTIN_VOICE_IDS:
             p["role"] = copy.deepcopy(DEFAULT_ROLE)
         else:
             p.pop("role", None)
+
+
+def resolve_chat_voice(
+    cfg: BridgeConfig, chat_id: str | None, chat_name: str | None = None
+) -> dict[str, str] | None:
+    """会話紐付けを引く。ID優先、次に名前。無効な値は無視してNone。"""
+    for key in (chat_id, chat_name):
+        if not key:
+            continue
+        entry = cfg.chat_voice_map.get(key)
+        if isinstance(entry, dict) and isinstance(entry.get("preset"), str):
+            out = {"preset": entry["preset"]}
+            if isinstance(entry.get("avatar"), str):
+                out["avatar"] = entry["avatar"]
+            return out
+    return None
 
 
 def load_or_create_config() -> BridgeConfig:

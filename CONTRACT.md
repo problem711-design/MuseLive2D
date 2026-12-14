@@ -101,8 +101,7 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 
 主なリクエスト/レスポンス:
 
-- `POST /api/speak`（muse）: `{text, turn_id?, expression?, motion?, handL?, handR?, pose?}`
-  → `{ok, chunks}`。`turn_id` 重複は `{ok, deduped:true}`。
+- `POST /api/speak`（muse）: `{text, turn_id?, expression?, motion?, handL?, handR?, pose?, chat_id?, chat_name?}`。chat_id/chat_name がブリッジ設定 `chat_voice_map`（キー=チャットIDまたは名前、値=`{preset, avatar?}`）に一致すればその声（とアバター）で合成し、選択中プリセットは変えない。一致しなければ選択中の声。応答 `{ok, chunks, preset}`。`turn_id` 重複は `{ok, deduped:true}`。
 - `POST /api/talk`（local/phone）: `{text, channel?, turn_id?}` → `{ok, chunks, reply}`。
   phone側は config の `allow_phone_talk` が無効だと403。
 - `GET /api/voice` → `{current, presets:[{id,label,role?,engine?,speaker_id?,credit?}], role}`。

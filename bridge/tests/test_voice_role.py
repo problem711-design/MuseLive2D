@@ -67,9 +67,21 @@ class ValidateRoleTest(unittest.TestCase):
 class CurrentRoleTest(unittest.TestCase):
     def test_builtin_defaults_have_kouhai(self):
         cfg = BridgeConfig()
-        for preset in cfg.voice_presets:
-            self.assertEqual(preset["role"]["id"], "kouhai")
-            self.assertEqual(preset["role"]["label"], "後輩")
+        by_id = {p["id"]: p for p in cfg.voice_presets}
+        self.assertEqual(by_id["muse"]["role"]["id"], "kouhai")
+        self.assertEqual(by_id["muse"]["role"]["label"], "後輩")
+        self.assertEqual(by_id["muse-male"]["role"]["id"], "kouhai-male")
+        self.assertEqual(by_id["muse-male"]["role"]["label"], "生意気な後輩")
+
+    def test_zundamon_role_is_buka(self):
+        cfg = BridgeConfig()
+        preset = next(p for p in cfg.voice_presets if p["id"] == "zundamon")
+        self.assertEqual(preset["role"]["id"], "black-shain")
+        self.assertEqual(preset["role"]["label"], "部下")
+        self.assertEqual(preset["role"]["address_user"], "社長")
+        self.assertIn("社畜", preset["role"]["tone"])
+        role = current_role(cfg.voice_presets, "zundamon")
+        self.assertEqual(role["label"], "部下")
 
     def test_missing_role_falls_back_to_default(self):
         presets = [{"id": "custom-1", "label": "カスタム"}]
@@ -163,7 +175,7 @@ class CustomPresetRoundTripTest(unittest.TestCase):
         refresh_voice_presets(cfg)
         by_id = {p["id"]: p for p in cfg.voice_presets}
         self.assertEqual(by_id["muse"]["role"]["id"], "kouhai")
-        self.assertEqual(by_id["muse-male"]["role"]["id"], "kouhai")
+        self.assertEqual(by_id["muse-male"]["role"]["id"], "kouhai-male")
         self.assertNotIn("role", by_id["plain"])
 
     def test_refresh_normalizes_builtin_role_from_config(self):
@@ -184,8 +196,9 @@ class CustomPresetRoundTripTest(unittest.TestCase):
         )
         refresh_voice_presets(cfg)
         by_id = {p["id"]: p for p in cfg.voice_presets}
-        self.assertEqual(by_id["muse"]["role"], {"id": "kouhai", "version": 1})
-        self.assertEqual(by_id["muse-male"]["role"], DEFAULT_ROLE)
+        # 組込み3種は正規ロールで上書きされる（旧config記載・不正値とも）
+        self.assertEqual(by_id["muse"]["role"], DEFAULT_ROLE)
+        self.assertEqual(by_id["muse-male"]["role"]["id"], "kouhai-male")
 
     def test_refresh_drops_invalid_custom_role(self):
         save_custom_voice_presets(
@@ -272,6 +285,40 @@ class VoicePayloadTest(unittest.TestCase):
     def test_public_role_invalid_is_none(self):
         self.assertIsNone(public_role({"id": "BAD ID"}))
         self.assertIsNone(public_role(None))
+
+
+class ChatVoiceMapTest(unittest.TestCase):
+    def test_defaults_and_resolution(self):
+        from config import BridgeConfig, resolve_chat_voice
+
+        cfg = BridgeConfig()
+        self.assertEqual(
+            resolve_chat_voice(cfg, "43bd52b6-6ccc-4cf4-8db1-27c0050e6fa4"),
+            {"preset": "muse"},
+        )
+        self.assertEqual(
+            resolve_chat_voice(cfg, "a89ececf-f01d-446f-a023-3dda84a5c6d0"),
+            {"preset": "muse-male"},
+        )
+        # 音声窓口・未知チャットは紐付け無し（選択中の声）
+        self.assertIsNone(
+            resolve_chat_voice(cfg, "448e369f-9c69-4eb1-8b76-b7f61ac078e3")
+        )
+        self.assertIsNone(resolve_chat_voice(cfg, None))
+        cfg.chat_voice_map["開発"] = {"preset": "muse-male", "avatar": "operator-01"}
+        self.assertEqual(
+            resolve_chat_voice(cfg, None, "開発"),
+            {"preset": "muse-male", "avatar": "operator-01"},
+        )
+
+    def test_builtin_roles(self):
+        from config import BridgeConfig
+
+        presets = {p["id"]: p for p in BridgeConfig().voice_presets}
+        self.assertEqual(presets["muse"]["role"]["label"], "後輩")
+        self.assertEqual(presets["muse-male"]["role"]["label"], "生意気な後輩")
+        self.assertEqual(presets["zundamon"]["role"]["label"], "部下")
+        self.assertIn("社畜", presets["zundamon"]["role"]["tone"])
 
 
 if __name__ == "__main__":
