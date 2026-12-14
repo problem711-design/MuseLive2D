@@ -4,6 +4,8 @@ rem Kept as-is: bridge\config.json, bridge\secrets.json, node_modules, dist.
 rem This batch file itself is not overwritten while running.
 setlocal
 cd /d "%~dp0"
+set "NOPAUSE="
+if /I "%~1"=="/nopause" set "NOPAUSE=1"
 
 
 set "ZIP_URL=https://github.com/problem711-design/MuseLive2D/archive/refs/heads/main.zip"
@@ -44,7 +46,7 @@ if not exist "%SRC_DIR%\bridge\main.py" (
 )
 
 echo [Update] Copying files (config/secrets are kept)...
-robocopy "%SRC_DIR%" "%~dp0." /E /R:2 /W:1 /XF "%SRC_DIR%\bridge\config.json" "%SRC_DIR%\bridge\secrets.json" "%~nx0" /XD node_modules dist /NFL /NDL /NJH /NJS /NP /LOG:"%TMP_DIR%\robocopy.log" >nul
+robocopy "%SRC_DIR%" "%~dp0." /E /R:2 /W:1 /XF "%SRC_DIR%\bridge\config.json" "%SRC_DIR%\bridge\secrets.json" "%~nx0" "update-and-build.bat" /XD node_modules dist /NFL /NDL /NJH /NJS /NP /LOG:"%TMP_DIR%\robocopy.log" >nul
 if %errorlevel% GEQ 8 (
   echo [Update] Copy failed. Is the bridge still running and locking files?
   type "%TMP_DIR%\robocopy.log"
@@ -62,5 +64,5 @@ if errorlevel 1 (
 
 rmdir /s /q "%TMP_DIR%"
 echo [Update] Done. Rebuild the viewer (npm run build) if src changed, then restart the bridge with start-live2d.bat.
-pause
+if not defined NOPAUSE pause
 endlocal

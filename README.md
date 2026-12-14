@@ -4,6 +4,7 @@
 （`bridge/`、FastAPI 3ポート構成）＋スマホアプリ
 （MuseVoiceBridge）で、Museと音声会話できる段階です。
 起動は `start-live2d.bat`（毎回ビルドしてからブリッジ起動）。
+更新は `update-from-github.bat`、ビューア再ビルドまで一括で行う場合は `update-and-build.bat`（どちらもブリッジ停止中に実行）。
 設定は `bridge/config.json`（雛形: `bridge/config.example.json`）、
 トークンは初回起動時に `bridge/secrets.json` へ自動生成されます。
 前提環境: Node.js / uv / WSL2（musegadget）/ MioTTS / Tailscale。
