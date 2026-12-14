@@ -88,8 +88,8 @@ def _wav_duration_sec(wav_bytes: bytes) -> float | None:
 
 
 _SAFE_VOICE_ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
-# MioTTS側のファイル参照形式は未検証。仕様が判明したらここを差し替える。
-FILE_REFERENCE_TYPE = "file"
+# MioTTS-Inference: JSON参照はpresetのみ。登録声は /v1/tts/file へ
+# reference_audio をmultipartアップロードする（公式README仕様）。
 
 
 def get_custom_voice_path(preset_id: str) -> Path | None:
@@ -102,9 +102,6 @@ def get_custom_voice_path(preset_id: str) -> Path | None:
 
 
 def build_tts_reference(preset_id: str) -> dict[str, str]:
-    wav_path = get_custom_voice_path(preset_id)
-    if wav_path is not None:
-        return {"type": FILE_REFERENCE_TYPE, "path": str(wav_path)}
     return {"type": "preset", "preset_id": preset_id}
 
 
@@ -429,10 +426,25 @@ class MioTTSEngine:
                 "output": {"format": "wav"},
             }
             try:
-                r = await self._client.post(
-                    f"http://127.0.0.1:{self.cfg.miotts_port}/v1/tts",
-                    json=payload,
-                )
+                custom_wav = get_custom_voice_path(preset_id or self.current_preset_id)
+                if custom_wav is not None:
+                    r = await self._client.post(
+                        f"http://127.0.0.1:{self.cfg.miotts_port}/v1/tts/file",
+                        data={
+                            "text": text,
+                            "temperature": str(llm_cfg["temperature"]),
+                            "top_p": str(llm_cfg["top_p"]),
+                            "max_tokens": str(dynamic_max_tokens),
+                            "repetition_penalty": str(llm_cfg["repetition_penalty"]),
+                            "output_format": "wav",
+                        },
+                        files={"reference_audio": (custom_wav.name, await asyncio.to_thread(custom_wav.read_bytes), "audio/wav")},
+                    )
+                else:
+                    r = await self._client.post(
+                        f"http://127.0.0.1:{self.cfg.miotts_port}/v1/tts",
+                        json=payload,
+                    )
                 r.raise_for_status()
                 wav_bytes = r.content
                 dur = _wav_duration_sec(wav_bytes)
