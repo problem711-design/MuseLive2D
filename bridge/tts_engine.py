@@ -13,7 +13,7 @@ from typing import IO
 
 import httpx
 
-from config import LOG_DIR, VOICES_DIR, BridgeConfig, resolve_tts_dir
+from config import LOG_DIR, PROJECT_DIR, VOICES_DIR, BridgeConfig, resolve_tts_dir
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
@@ -115,6 +115,8 @@ class MioTTSEngine:
         self._lock = asyncio.Lock()
         self._llama_proc: subprocess.Popen[bytes] | None = None
         self._miotts_proc: subprocess.Popen[bytes] | None = None
+        self._voicevox_proc: subprocess.Popen[bytes] | None = None
+        self._voicevox_log_fh: IO[bytes] | None = None
         self._llama_log_fh: IO[bytes] | None = None
         self._miotts_log_fh: IO[bytes] | None = None
         self._closed = False
@@ -136,12 +138,13 @@ class MioTTSEngine:
         await self.force_kill_all()
 
     async def unload(self) -> None:
-        for proc in (self._miotts_proc, self._llama_proc):
+        for proc in (self._miotts_proc, self._llama_proc, self._voicevox_proc):
             if proc is not None and proc.poll() is None:
                 _kill_pid_tree(proc.pid)
         self._miotts_proc = None
         self._llama_proc = None
-        for fh in (self._miotts_log_fh, self._llama_log_fh):
+        self._voicevox_proc = None
+        for fh in (self._miotts_log_fh, self._llama_log_fh, self._voicevox_log_fh):
             if fh is not None:
                 try:
                     fh.close()
@@ -149,6 +152,7 @@ class MioTTSEngine:
                     pass
         self._miotts_log_fh = None
         self._llama_log_fh = None
+        self._voicevox_log_fh = None
 
     async def force_kill_all(self) -> None:
         self._closed = True
@@ -159,7 +163,7 @@ class MioTTSEngine:
     async def check_idle_unload(self) -> None:
         if self.cfg.tts_idle_unload_sec <= 0:
             return
-        if self._llama_proc is None and self._miotts_proc is None:
+        if self._llama_proc is None and self._miotts_proc is None and self._voicevox_proc is None:
             return
         if time.monotonic() - self.last_used_at >= self.cfg.tts_idle_unload_sec:
             await self.unload()
@@ -247,7 +251,85 @@ class MioTTSEngine:
             await asyncio.sleep(0.5)
         raise RuntimeError(f"TTSサーバの起動待ちがタイムアウトしました: {url}")
 
+    def _current_preset(self) -> dict:
+        for p in self.cfg.voice_presets:
+            if p.get("id") == self.current_preset_id:
+                return p
+        return {}
+
+    async def _ensure_voicevox(self) -> None:
+        """VOICEVOXエンジンを用意する。生きていれば採用、無ければ相対パスで起こす。
+
+        自分で起こした子だけ unload/close で落とす（採用した既存エンジンは触らない）。
+        """
+        if _port_open(self.cfg.voicevox_port):
+            return
+        exe = PROJECT_DIR / "VOICEVOX" / "vv-engine" / "run.exe"
+        if not exe.is_file():
+            raise RuntimeError(
+                "VOICEVOXエンジンが見つかりません"
+                f"（実働フォルダ直下 VOICEVOX\\vv-engine\\run.exe を確認）: {exe}"
+            )
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        if self._voicevox_log_fh is not None:
+            try:
+                self._voicevox_log_fh.close()
+            except Exception:
+                pass
+        self._voicevox_log_fh = (LOG_DIR / "voicevox-engine.log").open("ab")
+        self._voicevox_proc = subprocess.Popen(
+            [str(exe), "--host", "127.0.0.1", "--port", str(self.cfg.voicevox_port)],
+            cwd=str(exe.parent),
+            stdout=self._voicevox_log_fh,
+            stderr=subprocess.STDOUT,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        try:
+            await self._wait_http(
+                f"http://127.0.0.1:{self.cfg.voicevox_port}/version", timeout_sec=90
+            )
+        except Exception:
+            # 起動失敗した自前プロセスを孤児化させない
+            if self._voicevox_proc is not None and self._voicevox_proc.poll() is None:
+                _kill_pid_tree(self._voicevox_proc.pid)
+            self._voicevox_proc = None
+            raise
+
+    async def _synthesize_voicevox(self, text: str, out_path: Path, speaker_id: int) -> None:
+        self.last_used_at = time.monotonic()
+        async with self._lock:
+            await self._ensure_voicevox()
+        self.last_used_at = time.monotonic()
+        base = f"http://127.0.0.1:{self.cfg.voicevox_port}"
+        r = await self._client.post(
+            f"{base}/audio_query", params={"text": text, "speaker": speaker_id}
+        )
+        r.raise_for_status()
+        query = r.json()
+        # 速度は再生側 playback_speed で調整済みのため二重に速めない
+        query["speedScale"] = 1.0
+        r = await self._client.post(
+            f"{base}/synthesis", params={"speaker": speaker_id}, json=query
+        )
+        r.raise_for_status()
+        if _wav_duration_sec(r.content) is None:
+            raise RuntimeError("VOICEVOXから不正なWAV応答を受信しました")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(r.content)
+        self.last_used_at = time.monotonic()
+
     async def synthesize_to_wav(self, text: str, out_path: Path) -> None:
+        preset = self._current_preset()
+        if preset.get("engine") == "voicevox":
+            try:
+                await self._synthesize_voicevox(
+                    text, out_path, int(preset.get("speaker_id", 3))
+                )
+                return
+            except Exception as e:
+                if not self.cfg.voicevox_fallback_to_miotts:
+                    raise
+                print(f"[voicevox] 合成失敗のためMioTTSへフォールバック: {e}", flush=True)
         await self.ensure_ready()
         self.last_used_at = time.monotonic()
 

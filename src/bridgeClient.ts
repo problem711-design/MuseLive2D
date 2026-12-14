@@ -36,6 +36,9 @@ interface ChannelItem {
 interface PresetItem {
   id: string;
   label: string;
+  engine?: string;
+  speaker_id?: number;
+  credit?: string;
   role?: {
     id: string;
     version?: number;
@@ -102,6 +105,14 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
   });
 
   const bridgeBadgeEl = document.getElementById("bridge-badge") as HTMLElement;
+  const voiceCreditEl = document.getElementById("voice-credit") as HTMLElement | null;
+  let voicePresets: PresetItem[] = [];
+  function updateVoiceCredit(current: string) {
+    if (!voiceCreditEl) return;
+    const credit = voicePresets.find((p) => p.id === current)?.credit?.trim();
+    voiceCreditEl.textContent = credit ?? "";
+    voiceCreditEl.classList.toggle("hidden", !credit);
+  }
   const bubbleWrapEl = document.getElementById("speech-bubble") as HTMLElement;
   const bubbleTextEl = document.getElementById("bubble-text") as HTMLElement;
   const logDrawerEl = document.getElementById("chat-log") as HTMLElement;
@@ -379,6 +390,8 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
           voiceSel.appendChild(opt);
         }
         voiceSel.value = data.current;
+        voicePresets = data.presets;
+        updateVoiceCredit(data.current);
       }
       if (rRes.ok) {
         const data = (await rRes.json()) as {
@@ -633,7 +646,9 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
           voiceSel.appendChild(opt);
         }
       }
+      if (data.presets) voicePresets = data.presets;
       voiceSel.value = data.current;
+      updateVoiceCredit(data.current);
       updateBadge();
     });
 

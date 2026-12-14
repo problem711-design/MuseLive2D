@@ -187,6 +187,15 @@ class BridgeConfig:
         default_factory=lambda: [
             {"id": "muse", "label": "女性ボイス (Muse)", "role": copy.deepcopy(DEFAULT_ROLE)},
             {"id": "muse-male", "label": "男性ボイス (Muse)", "role": copy.deepcopy(DEFAULT_ROLE)},
+            {
+                "id": "zundamon",
+                "label": "ずんだもん (VOICEVOX)",
+                "engine": "voicevox",
+                # 標準ずんだもん（ノーマル）。/speakers で確認して変更可
+                "speaker_id": 3,
+                "credit": "VOICEVOX:ずんだもん",
+                "role": copy.deepcopy(DEFAULT_ROLE),
+            },
         ]
     )
     tts_threads: int = 4
@@ -197,6 +206,11 @@ class BridgeConfig:
     client_heartbeat_timeout_sec: int = 35
     # MioTTSは間延びしやすいため再生側で少し速める（1.0で等速）
     playback_speed: float = 1.08
+    # VOICEVOXエンジン（実働フォルダ直下 VOICEVOX\vv-engine\run.exe を相対パスで探す）
+    voicevox_port: int = 50021
+    # エンジン未起動・失敗時にMioTTSへフォールバックするか。
+    # 既定はしない（声が変わると混乱するため。エラー通知のみ）。切替可能。
+    voicevox_fallback_to_miotts: bool = False
 
 
 @dataclass
@@ -204,6 +218,24 @@ class BridgeSecrets:
     local_token: str
     muse_token: str
     phone_token: str
+
+
+def normalize_engine_fields(entry: dict[str, Any]) -> None:
+    """presetの engine/speaker_id/credit を検証して正規化する（不正は落とす）。"""
+    if entry.get("engine") != "voicevox":
+        entry.pop("engine", None)
+        entry.pop("speaker_id", None)
+        entry.pop("credit", None)
+        return
+    sid = entry.get("speaker_id", 3)
+    if isinstance(sid, bool) or not isinstance(sid, int) or not 0 <= sid <= 9999:
+        sid = 3
+    entry["speaker_id"] = sid
+    credit = entry.get("credit")
+    if not isinstance(credit, str) or not credit.strip() or len(credit) > 64:
+        entry["credit"] = "VOICEVOX:ずんだもん"
+    else:
+        entry["credit"] = credit.strip()
 
 
 def load_custom_voice_presets() -> list[dict[str, Any]]:
@@ -227,6 +259,10 @@ def load_custom_voice_presets() -> list[dict[str, Any]]:
             role = None
         if role is not None:
             entry["role"] = role
+        for k in ("engine", "speaker_id", "credit"):
+            if k in p:
+                entry[k] = p[k]
+        normalize_engine_fields(entry)
         presets.append(entry)
     return presets
 
@@ -283,6 +319,7 @@ def refresh_voice_presets(cfg: BridgeConfig) -> None:
     # config.json実値は書き換えない。無し・不正なroleは既定ロールに落とす
     # （組込みは明示的に補い、カスタム登録分はrole無し＝既定ロール扱いのまま）。
     for p in cfg.voice_presets:
+        normalize_engine_fields(p)
         role = normalized_role_or_none(p.get("role"))
         if role is not None:
             p["role"] = role
@@ -303,6 +340,11 @@ def load_or_create_config() -> BridgeConfig:
         CONFIG_PATH.write_text(
             json.dumps(asdict(cfg), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
+        )
+    # config.json の voice_presets に無くてもずんだもん（VOICEVOX）は使えるようにする
+    if not any(p.get("id") == "zundamon" for p in cfg.voice_presets):
+        cfg.voice_presets.append(
+            next(p for p in BridgeConfig().voice_presets if p["id"] == "zundamon")
         )
     BUILTIN_VOICE_IDS.clear()
     BUILTIN_VOICE_IDS.update(p["id"] for p in cfg.voice_presets)

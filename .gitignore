@@ -39,3 +39,6 @@ public/avatars/haru-greeter/runtime/
 public/avatars/zundamon/runtime/
 # Cubism Core runtime (proprietary, local placement only)
 public/live2dcubismcore.min.js
+
+# VOICEVOX engine (local placement only)
+VOICEVOX/

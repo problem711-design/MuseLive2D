@@ -105,7 +105,9 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
   → `{ok, chunks}`。`turn_id` 重複は `{ok, deduped:true}`。
 - `POST /api/talk`（local/phone）: `{text, channel?, turn_id?}` → `{ok, chunks, reply}`。
   phone側は config の `allow_phone_talk` が無効だと403。
-- `GET /api/voice` → `{current, presets:[{id,label,role?}], role}`。
+- `GET /api/voice` → `{current, presets:[{id,label,role?,engine?,speaker_id?,credit?}], role}`。
+  `engine:"voicevox"` のプリセット（ずんだもん）はVOICEVOXエンジンで合成し、
+  `credit`（例 `VOICEVOX:ずんだもん`）を選択中は表示する。
   phone面では role を `{id,version,label}` に絞る（tone等は渡さない）。
   `POST /api/voice` は `{preset}` → `{ok, current, presets, role}`＋`voice_changed` 配信。
 - `POST /api/voice/register`（museのみ）: `{id,label,wav_base64,role?}`。
