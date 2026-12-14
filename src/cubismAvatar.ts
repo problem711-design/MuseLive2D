@@ -182,6 +182,25 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
   let view: CubismView | null = null;
   let motionStopTimer: ReturnType<typeof setTimeout> | null = null;
   let motionToken = 0;
+  // durationMs モーションの終了待ち。タイマーだけに頼ると、再生中に
+  // 次のモーションが来た場合に前回のタイマーが消え、次も同優先度で
+  // 弾かれて復帰が丸ごと消える（2026-12-15 実機: 半々戻らない）。
+  // フレーム側で再生状態を見て終了を検知し、必ずニュートラルへ戻す。
+  let pendingNeutral: {
+    token: number;
+    exprTokenAtStart: number;
+    started: boolean;
+    sawActing: boolean;
+    target: AnyObj;
+    startedAt: number;
+    durationMs: number;
+  } | null = null;
+  // ?debug=1 計測用: 描画フレーム時点のパラメータ（表情の加算込み）。
+  // フレーム外で読むと loadParameters 復元後で表情が見えないため。
+  let debugFrameParams: Record<string, { v: number; def: number }> | null =
+    null;
+  const debugEnabled =
+    new URLSearchParams(window.location.search).get("debug") === "1";
   // モーション終了後にパラメータをデフォルトへ戻すフェード
   let neutralFade: {
     startedAt: number;
@@ -270,6 +289,7 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
 
   const stopMotions = () => {
     clearMotionStop();
+    pendingNeutral = null;
     motionToken++;
     try {
       model?.internalModel?.motionManager?.stopAllMotions?.();
@@ -349,6 +369,25 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     // 終了後に表情タグの顔へ戻す。モーションが無い文では従来通り
     // 表情タグで顔を作る。差分アバター側は表情＋モーション組み合わせのまま。
     const acting = motionActing();
+    // durationMs モーションの終了検知。開始済みで再生状態が落ちたら、
+    // 宣言表情を解除してニュートラル復帰フェードへ入る。タイマーが
+    // 消えていてもここで必ず戻る。
+    if (pendingNeutral?.started && acting) pendingNeutral.sawActing = true;
+    if (
+      pendingNeutral?.started &&
+      pendingNeutral.sawActing &&
+      !acting &&
+      pendingNeutral.target === model &&
+      visible
+    ) {
+      const pending = pendingNeutral;
+      pendingNeutral = null;
+      clearMotionStop();
+      if (declaredExpressionToken === pending.exprTokenAtStart) {
+        resetDeclaredExpression();
+      }
+      startNeutralFade();
+    }
     // ニュートラル復帰フェード（表情・視線・口パクの上書きより前に書く。
     // それらは後段で上書きされるため競合しない）
     if (neutralFade && acting) {
@@ -419,7 +458,46 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     for (const [id, v] of Object.entries(offsets)) set(id, v);
     // 口パクは最後に上書きする（表情・モーションに潰されないように）
     set("ParamMouthOpenY", Math.max(0, Math.min(1, mouth)));
+    if (debugEnabled) {
+      const ids: unknown = core._model?.parameters?.ids;
+      if (ids && typeof ids === "object") {
+        const captured: Record<string, { v: number; def: number }> = {};
+        let i = 0;
+        for (const id of Object.values(ids as Record<string, unknown>)) {
+          const index = i++;
+          if (typeof id !== "string") continue;
+          try {
+            captured[id] = {
+              v: core.getParameterValueById(id) as number,
+              def: core.getParameterDefaultValue(index) as number,
+            };
+          } catch {
+            // 読めないパラメータは対象外
+          }
+        }
+        debugFrameParams = captured;
+      }
+    }
   };
+
+  // 計測用デバッグフック（?debug=1 の時だけ公開）。パラメータの現在値と
+  // デフォルト値、モーションマネージャ状態を返す。実機の「戻らない」系
+  // 不具合をスクリーンショット目視ではなく数値で判定するために使う。
+  if (debugEnabled) {
+    (window as AnyObj).__cubismSnapshot = () => {
+      const state = model?.internalModel?.motionManager?.state;
+      return {
+        visible,
+        loadedUrl,
+        declaredExpressionActive,
+        neutralFade: neutralFade !== null,
+        pendingNeutral: pendingNeutral !== null,
+        currentPriority: state?.currentPriority ?? null,
+        reservedPriority: state?.reservedPriority ?? null,
+        params: debugFrameParams ?? {},
+      };
+    };
+  }
 
   const destroyModel = () => {
     if (model) {
@@ -541,6 +619,17 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     playMotion(index: number, durationMs?: number) {
       if (!model || !visible) return false;
       try {
+        // 再生中のモーションは止めてから始める。同優先度（2）のままだと
+        // 後続モーションが弾かれ、前回の復帰タイマーだけが消えて
+        // 最終ポーズが残り続ける（2026-12-15 実機: 半々戻らない）。
+        // 新しい文・チップのモーションを優先する割り込み再生にする。
+        if (index !== idleIndex) {
+          try {
+            model.internalModel?.motionManager?.stopAllMotions?.();
+          } catch {
+            // 止められなくても再生を試みる
+          }
+        }
         // 待機モーション自体は優先度1、それ以外は優先度2（通常）。
         // 終了後は ensureIdle が待機へ戻す
         const p = model.motion("", index, index === idleIndex ? 1 : 2) as
@@ -550,38 +639,71 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
         const token = ++motionToken;
         const exprTokenAtStart = declaredExpressionToken;
         neutralFade = null;
+        pendingNeutral = null;
         if (durationMs && durationMs > 0 && index !== idleIndex) {
-          // 1周（durationMs）終わったらニュートラルへ戻す。
-          // 初回ロード遅延でタイマーが先行しないよう、モーション開始
-          // （motion() の Promise 解決）から数える。後続モーションが
-          // 始まっていたら token 不一致で何もしない
+          // 1周（durationMs）終わったらニュートラルへ戻す。終了検知は
+          // フレーム側（applyParams の pendingNeutral）で行い、ここでは
+          // 開始の確定と、状態が落ちない場合の強制終了タイマーだけ張る。
           const target = model;
-          const schedule = () => {
+          const pending = {
+            token,
+            exprTokenAtStart,
+            started: false,
+            sawActing: false,
+            target,
+            startedAt: performance.now(),
+            durationMs,
+          };
+          pendingNeutral = pending;
+          const finishNow = () => {
             if (model !== target || !visible || token !== motionToken) return;
+            if (pendingNeutral !== pending) return;
+            pendingNeutral = null;
+            clearMotionStop();
+            // 宣言表情（ポーズ含む）が残っていると、表情マネージャが
+            // 毎フレーム腕等のパラメータを書き戻してフェード復帰を
+            // 打ち消すため、終了時点で表情も解除してデフォルトへ戻す。
+            if (declaredExpressionToken === exprTokenAtStart) {
+              resetDeclaredExpression();
+            }
+            startNeutralFade();
+          };
+          const armForceTimer = () => {
+            if (model !== target || !visible || token !== motionToken) return;
+            clearMotionStop();
+            // ループ素材や状態が落ちない場合の保険。1周＋猶予を過ぎたら
+            // 止めて戻す（素材は1周で停止する仕様）。
             motionStopTimer = setTimeout(() => {
               motionStopTimer = null;
-              if (model === target && visible && token === motionToken) {
-                // 宣言表情（ポーズ含む）が残っていると、表情マネージャが
-                // 毎フレーム腕等のパラメータを書き戻してフェード復帰を
-                // 打ち消す（2026-12-15 実機: ポーズ適用後にモーションを
-                // 再生しても両腕上げのまま戻らなかった）。モーション終了
-                // 時点で表情も解除してデフォルトへ戻す。
-                if (declaredExpressionToken === exprTokenAtStart) {
-                  resetDeclaredExpression();
-                }
-                startNeutralFade();
+              try {
+                target.internalModel?.motionManager?.stopAllMotions?.();
+              } catch {
+                // 止められなくてもフェードで戻す
               }
-            }, durationMs);
+              finishNow();
+            }, durationMs + 2000);
           };
           if (p && typeof p.then === "function") {
             p.then(
               (started) => {
-                if (started !== false) schedule();
+                if (token !== motionToken) return;
+                if (started === false) {
+                  // 弾かれた・素材が無い等で始まらなかった場合も、
+                  // 前のポーズを残さずニュートラルへ戻す
+                  finishNow();
+                } else {
+                  pending.started = true;
+                  pending.startedAt = performance.now();
+                  armForceTimer();
+                }
               },
-              () => {},
+              () => {
+                if (token === motionToken) finishNow();
+              },
             );
           } else {
-            schedule();
+            pending.started = true;
+            armForceTimer();
           }
         } else {
           p?.catch?.(() => {});
