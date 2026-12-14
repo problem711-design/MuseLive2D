@@ -350,11 +350,14 @@ def _shorten_first_sentences(sentences: list[str]) -> list[str]:
 
     18〜25字の範囲で句点・読点を優先する。無ければ探索を12〜32字へ
     広げて読点を探し、それでも無ければ文字種境界（ひらがな/カタカナ/
-    漢字/英数）の切替位置のうち25字に最も近い位置で切る。境界も
-    無ければ語中の強制分割はせず切らずにそのまま返す。
+    漢字/英数）の切替位置のうち25字に最も近い位置で切る。文字種境界
+    では漢字語幹＋送り仮名を分断しないよう kanji -> hiragana を除外し、
+    hiragana -> kanji / katakana / alnum の境界を優先する。優先候補が
+    無ければその他の境界（kanji -> hiragana 以外）を次点として使う。
+    境界も無ければ語中の強制分割はせず切らずにそのまま返す。
     数文字だけの断片を作らないよう、残りが短すぎる場合は
-    結合後42字 following 以下なら次の文と結合し、超える場合は
-    結合せずremainderを単独チャンクとして残す。
+    結合後42字以下なら次の文と結合し、超える場合は
+    remainderを単独チャンクにせず切らずにそのまま返す。
     """
     if not sentences:
         return sentences
@@ -397,17 +400,28 @@ def _shorten_first_sentences(sentences: list[str]) -> list[str]:
             if _char_type(first[i - 1]) is not None
             and _char_type(first[i]) is not None
             and _char_type(first[i - 1]) != _char_type(first[i])
+            and not (
+                _char_type(first[i - 1]) == "kanji"
+                and _char_type(first[i]) == "hiragana"
+            )
         ]
         if not boundaries:
             return sentences
-        cut = min(boundaries, key=lambda c: (abs(c - 25), -c))
+        preferred = [
+            i
+            for i in boundaries
+            if _char_type(first[i - 1]) == "hiragana"
+            and _char_type(first[i]) in ("kanji", "katakana", "alnum")
+        ]
+        pool = preferred if preferred else boundaries
+        cut = min(pool, key=lambda c: (abs(c - 25), -c))
     remainder = first[cut:].strip()
     if not remainder or len(remainder) < 10:
         if len(sentences) > 1 and remainder:
             combined = remainder + sentences[1]
             if len(combined) <= 42:
                 return [first[:cut], combined, *sentences[2:]]
-            return [first[:cut], remainder, *sentences[1:]]
+            return sentences
         return sentences
     return [first[:cut], remainder, *sentences[1:]]
 

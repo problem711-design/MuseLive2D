@@ -1461,7 +1461,6 @@ async def serve_all() -> None:
     print("[Bridge] tokens: bridge/secrets.json を参照（ログには出さない）")
 
     import logging as _logging
-    import re as _re
 
     class _TokenRedactor(_logging.Filter):
         def filter(self, record):  # type: ignore[override]
