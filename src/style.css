@@ -239,18 +239,25 @@ body.compact #hint {
   left: 12px;
   right: 12px;
   bottom: 118px;
-  max-width: 420px;
+  max-width: 520px;
   margin: 0 auto;
-  padding: 10px 14px;
-  border-radius: 14px;
+  padding: 6px 12px;
+  border-radius: 12px;
   background: rgba(20, 24, 30, 0.88);
   border: 1px solid rgba(94, 234, 212, 0.45);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.4;
   cursor: pointer;
   z-index: 8;
   white-space: pre-wrap;
+}
+#bubble-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 body.light #speech-bubble {
   background: rgba(255, 255, 255, 0.92);

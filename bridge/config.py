@@ -14,6 +14,10 @@ WAV_DIR = BRIDGE_DIR / "tmp_wav"
 LOG_DIR = BRIDGE_DIR / "logs"
 CONFIG_PATH = BRIDGE_DIR / "config.json"
 SECRETS_PATH = BRIDGE_DIR / "secrets.json"
+VOICES_DIR = BRIDGE_DIR / "voices"
+CUSTOM_VOICE_PRESETS_PATH = BRIDGE_DIR / "voice_presets.json"
+# config.json由来の組込みプリセットid（load時に確定、削除不可判定用）
+BUILTIN_VOICE_IDS: set[str] = set()
 
 
 @dataclass
@@ -73,17 +77,69 @@ class BridgeSecrets:
     phone_token: str
 
 
+def load_custom_voice_presets() -> list[dict[str, str]]:
+    if not CUSTOM_VOICE_PRESETS_PATH.exists():
+        return []
+    try:
+        data = json.loads(CUSTOM_VOICE_PRESETS_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [
+        {"id": str(p["id"]), "label": str(p["label"])}
+        for p in data
+        if isinstance(p, dict) and "id" in p and "label" in p
+    ]
+
+
+def save_custom_voice_presets(presets: list[dict[str, str]]) -> None:
+    CUSTOM_VOICE_PRESETS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = CUSTOM_VOICE_PRESETS_PATH.with_name(CUSTOM_VOICE_PRESETS_PATH.name + ".tmp")
+    tmp_path.write_text(
+        json.dumps(presets, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    tmp_path.replace(CUSTOM_VOICE_PRESETS_PATH)
+
+
+def merge_voice_presets(
+    base_presets: list[dict[str, str]], custom_presets: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    custom_map = {p["id"]: p for p in custom_presets}
+    merged: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for p in base_presets:
+        merged.append(custom_map.get(p["id"], p))
+        seen.add(p["id"])
+    for p in custom_presets:
+        if p["id"] not in seen:
+            merged.append(p)
+            seen.add(p["id"])
+    return merged
+
+
+def refresh_voice_presets(cfg: BridgeConfig) -> None:
+    """config.jsonは触らず、登録プリセットをcfgへ再マージする。"""
+    base_only = [p for p in cfg.voice_presets if p["id"] in BUILTIN_VOICE_IDS]
+    cfg.voice_presets = merge_voice_presets(base_only, load_custom_voice_presets())
+
+
 def load_or_create_config() -> BridgeConfig:
     if CONFIG_PATH.exists():
         raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         defaults = asdict(BridgeConfig())
         defaults.update({k: v for k, v in raw.items() if k in defaults})
-        return BridgeConfig(**defaults)
-    cfg = BridgeConfig()
-    CONFIG_PATH.write_text(
-        json.dumps(asdict(cfg), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+        cfg = BridgeConfig(**defaults)
+    else:
+        cfg = BridgeConfig()
+        CONFIG_PATH.write_text(
+            json.dumps(asdict(cfg), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    BUILTIN_VOICE_IDS.clear()
+    BUILTIN_VOICE_IDS.update(p["id"] for p in cfg.voice_presets)
+    refresh_voice_presets(cfg)
     return cfg
 
 

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import io
 import hmac
 import ipaddress
 import json
 import os
+import re
 import time
 import uuid
+import wave
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,11 +24,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from config import (
+    BUILTIN_VOICE_IDS,
     DIST_DIR,
     PUBLIC_DIR,
+    VOICES_DIR,
     WAV_DIR,
+    load_custom_voice_presets,
     load_or_create_config,
     load_or_create_secrets,
+    refresh_voice_presets,
+    save_custom_voice_presets,
 )
 from muse_client import MuseClient
 from router import AudioRouter, RouteMode
@@ -61,6 +71,59 @@ class RouteRequest(BaseModel):
 
 class VoiceRequest(BaseModel):
     preset: str
+
+
+VOICE_ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+MAX_WAV_BYTES = 10 * 1024 * 1024
+MIN_WAV_SECONDS = 1.0
+MAX_WAV_SECONDS = 30.0
+_voice_lock = asyncio.Lock()
+
+
+class VoiceRegisterRequest(BaseModel):
+    id: str
+    label: str
+    wav_base64: str
+
+
+def _validate_voice_id(preset_id: str) -> str:
+    if not VOICE_ID_RE.fullmatch(preset_id):
+        raise HTTPException(
+            status_code=400,
+            detail="id must be 1-32 chars of lowercase letters, digits, or hyphens",
+        )
+    return preset_id
+
+
+def _decode_and_validate_wav(wav_base64: str) -> bytes:
+    b64 = wav_base64.strip()
+    if b64.startswith("data:"):
+        _, _, b64 = b64.partition(",")
+    max_b64_len = (MAX_WAV_BYTES * 4 // 3) + 64
+    if not b64 or len(b64) > max_b64_len:
+        raise HTTPException(status_code=413, detail="WAV payload too large or empty")
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid base64 encoding")
+    if len(raw) > MAX_WAV_BYTES:
+        raise HTTPException(status_code=413, detail="WAV exceeds 10MB limit")
+    try:
+        with wave.open(io.BytesIO(raw), "rb") as wf:
+            nchannels = wf.getnchannels()
+            framerate = wf.getframerate()
+            nframes = wf.getnframes()
+    except (wave.Error, EOFError):
+        raise HTTPException(status_code=400, detail="Invalid WAV format")
+    if nchannels < 1 or framerate <= 0 or nframes <= 0:
+        raise HTTPException(status_code=400, detail="Invalid WAV audio parameters")
+    duration = nframes / float(framerate)
+    if duration < MIN_WAV_SECONDS or duration > MAX_WAV_SECONDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"WAV duration must be between {MIN_WAV_SECONDS}s and {MAX_WAV_SECONDS}s",
+        )
+    return raw
 
 
 class HeartbeatRequest(BaseModel):
@@ -506,6 +569,72 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
     )
     await broker.enqueue_chunks(chunks)
     return {"ok": True, "chunks": len(chunks)}
+
+
+
+@muse_app.get("/api/voice")
+async def muse_get_voice(request: Request, authorization: str | None = Header(default=None)):
+    _require_muse_auth(request, authorization)
+    return {"current": tts.current_preset_id, "presets": cfg.voice_presets}
+
+
+@muse_app.post("/api/voice")
+async def muse_set_voice(req: VoiceRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_muse_auth(request, authorization)
+    try:
+        preset = tts.set_preset(req.preset)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await broker.broadcast("voice_changed", {"current": preset, "presets": cfg.voice_presets})
+    return {"ok": True, "current": preset, "presets": cfg.voice_presets}
+
+
+@muse_app.post("/api/voice/register")
+async def muse_register_voice(req: VoiceRegisterRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_muse_auth(request, authorization)
+    preset_id = _validate_voice_id(req.id)
+    if preset_id in BUILTIN_VOICE_IDS:
+        raise HTTPException(status_code=409, detail="Cannot overwrite built-in preset")
+    label = req.label.strip()
+    if not label or len(label) > 64:
+        raise HTTPException(status_code=400, detail="label must be 1-64 characters")
+    wav_bytes = _decode_and_validate_wav(req.wav_base64)
+    async with _voice_lock:
+        VOICES_DIR.mkdir(parents=True, exist_ok=True)
+        dest = (VOICES_DIR / f"{preset_id}.wav").resolve()
+        if dest.parent != VOICES_DIR.resolve():
+            raise HTTPException(status_code=400, detail="Invalid voice file path")
+        tmp_wav = dest.with_name(dest.name + ".tmp")
+        tmp_wav.write_bytes(wav_bytes)
+        tmp_wav.replace(dest)
+        new_entry = {"id": preset_id, "label": label}
+        updated = [p for p in load_custom_voice_presets() if p["id"] != preset_id]
+        updated.append(new_entry)
+        save_custom_voice_presets(updated)
+        refresh_voice_presets(cfg)
+    await broker.broadcast("voice_changed", {"current": tts.current_preset_id, "presets": cfg.voice_presets})
+    return {"ok": True, "preset": new_entry, "presets": cfg.voice_presets}
+
+
+@muse_app.delete("/api/voice/{preset_id}")
+async def muse_delete_voice(preset_id: str, request: Request, authorization: str | None = Header(default=None)):
+    _require_muse_auth(request, authorization)
+    _validate_voice_id(preset_id)
+    if preset_id in BUILTIN_VOICE_IDS:
+        raise HTTPException(status_code=400, detail="Cannot delete built-in preset")
+    if preset_id == tts.current_preset_id:
+        raise HTTPException(status_code=409, detail="Cannot delete currently active preset")
+    async with _voice_lock:
+        custom = load_custom_voice_presets()
+        if not any(p["id"] == preset_id for p in custom):
+            raise HTTPException(status_code=404, detail="Registered preset not found")
+        save_custom_voice_presets([p for p in custom if p["id"] != preset_id])
+        wav_path = (VOICES_DIR / f"{preset_id}.wav").resolve()
+        if wav_path.parent == VOICES_DIR.resolve():
+            wav_path.unlink(missing_ok=True)
+        refresh_voice_presets(cfg)
+    await broker.broadcast("voice_changed", {"current": tts.current_preset_id, "presets": cfg.voice_presets})
+    return {"ok": True, "deleted": preset_id, "presets": cfg.voice_presets}
 
 
 # ============================================================

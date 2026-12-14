@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import re
 import socket
 import subprocess
 import time
@@ -12,7 +13,7 @@ from typing import IO
 
 import httpx
 
-from config import LOG_DIR, BridgeConfig, resolve_tts_dir
+from config import LOG_DIR, VOICES_DIR, BridgeConfig, resolve_tts_dir
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
@@ -84,6 +85,27 @@ def _wav_duration_sec(wav_bytes: bytes) -> float | None:
             return wf.getnframes() / float(rate)
     except Exception:
         return None
+
+
+_SAFE_VOICE_ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+# MioTTS側のファイル参照形式は未検証。仕様が判明したらここを差し替える。
+FILE_REFERENCE_TYPE = "file"
+
+
+def get_custom_voice_path(preset_id: str) -> Path | None:
+    if not _SAFE_VOICE_ID_RE.fullmatch(preset_id):
+        return None
+    candidate = (VOICES_DIR / f"{preset_id}.wav").resolve()
+    if candidate.parent != VOICES_DIR.resolve() or not candidate.is_file():
+        return None
+    return candidate
+
+
+def build_tts_reference(preset_id: str) -> dict[str, str]:
+    wav_path = get_custom_voice_path(preset_id)
+    if wav_path is not None:
+        return {"type": FILE_REFERENCE_TYPE, "path": str(wav_path)}
+    return {"type": "preset", "preset_id": preset_id}
 
 
 class MioTTSEngine:
@@ -246,7 +268,7 @@ class MioTTSEngine:
         for idx, llm_cfg in enumerate(attempts):
             payload = {
                 "text": text,
-                "reference": {"type": "preset", "preset_id": self.current_preset_id},
+                "reference": build_tts_reference(self.current_preset_id),
                 "llm": {
                     "temperature": llm_cfg["temperature"],
                     "top_p": llm_cfg["top_p"],

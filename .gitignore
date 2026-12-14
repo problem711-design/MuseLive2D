@@ -23,3 +23,7 @@ bridge/secrets.json
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Registered voice presets (user voice data)
+bridge/voices/
+bridge/voice_presets.json
