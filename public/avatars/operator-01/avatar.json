@@ -1,0 +1,349 @@
+{
+ "schema": 1,
+ "id": "operator-01",
+ "label": "オペレーター",
+ "stage": {
+  "width": 352,
+  "height": 704
+ },
+ "base": "base.png",
+ "baseNoArms": "base-noarms.png",
+ "motions": {
+  "peace-chest": {
+   "label": "胸ピース",
+   "frames": [
+    {
+     "file": "motions/peace-chest_1.png",
+     "x": 43,
+     "y": 160,
+     "w": 288,
+     "h": 223
+    },
+    {
+     "file": "motions/peace-chest_2.png",
+     "x": 83,
+     "y": 160,
+     "w": 248,
+     "h": 223
+    },
+    {
+     "file": "motions/peace-chest_3.png",
+     "x": 50,
+     "y": 130,
+     "w": 281,
+     "h": 253
+    }
+   ],
+   "frameMs": 120,
+   "holdMs": 600
+  },
+  "point-front": {
+   "label": "指差し",
+   "frames": [
+    {
+     "file": "motions/point-front_1.png",
+     "x": 42,
+     "y": 160,
+     "w": 289,
+     "h": 223
+    },
+    {
+     "file": "motions/point-front_2.png",
+     "x": 82,
+     "y": 160,
+     "w": 249,
+     "h": 223
+    },
+    {
+     "file": "motions/point-front_3.png",
+     "x": 88,
+     "y": 157,
+     "w": 243,
+     "h": 226
+    }
+   ],
+   "frameMs": 120,
+   "holdMs": 600
+  },
+  "thumbs-up": {
+   "label": "サムズアップ",
+   "frames": [
+    {
+     "file": "motions/thumbs-up_1.png",
+     "x": 21,
+     "y": 163,
+     "w": 310,
+     "h": 220
+    },
+    {
+     "file": "motions/thumbs-up_2.png",
+     "x": 34,
+     "y": 163,
+     "w": 297,
+     "h": 220
+    },
+    {
+     "file": "motions/thumbs-up_3.png",
+     "x": 89,
+     "y": 155,
+     "w": 242,
+     "h": 228
+    }
+   ],
+   "frameMs": 120,
+   "holdMs": 600
+  },
+  "thinking": {
+   "label": "考え中",
+   "frames": [
+    {
+     "file": "motions/thinking_1.png",
+     "x": 41,
+     "y": 162,
+     "w": 290,
+     "h": 221
+    },
+    {
+     "file": "motions/thinking_2.png",
+     "x": 87,
+     "y": 162,
+     "w": 244,
+     "h": 221
+    },
+    {
+     "file": "motions/thinking_3.png",
+     "x": 97,
+     "y": 137,
+     "w": 234,
+     "h": 246
+    }
+   ],
+   "frameMs": 120,
+   "holdMs": 600
+  },
+  "clasped": {
+   "label": "手を組む",
+   "frames": [
+    {
+     "file": "motions/clasped_1.png",
+     "x": 21,
+     "y": 157,
+     "w": 310,
+     "h": 226
+    },
+    {
+     "file": "motions/clasped_2.png",
+     "x": 85,
+     "y": 156,
+     "w": 182,
+     "h": 161
+    },
+    {
+     "file": "motions/clasped_3.png",
+     "x": 87,
+     "y": 157,
+     "w": 178,
+     "h": 121
+    },
+    {
+     "file": "motions/clasped_4.png",
+     "x": 87,
+     "y": 157,
+     "w": 178,
+     "h": 121
+    }
+   ],
+   "frameMs": 120,
+   "holdMs": 600
+  },
+  "guts": {
+   "label": "ガッツポーズ",
+   "frames": [
+    {
+     "file": "motions/guts_1.png",
+     "x": 42,
+     "y": 160,
+     "w": 289,
+     "h": 223
+    },
+    {
+     "file": "motions/guts_2.png",
+     "x": 40,
+     "y": 159,
+     "w": 291,
+     "h": 224
+    },
+    {
+     "file": "motions/guts_3.png",
+     "x": 55,
+     "y": 153,
+     "w": 276,
+     "h": 230
+    }
+   ],
+   "frameMs": 120,
+   "holdMs": 600
+  },
+  "wave": {
+   "label": "手を振る",
+   "frames": [
+    {
+     "file": "motions/wave_1.png",
+     "x": 68,
+     "y": 161,
+     "w": 263,
+     "h": 222
+    },
+    {
+     "file": "motions/wave_2.png",
+     "x": 26,
+     "y": 132,
+     "w": 305,
+     "h": 251
+    },
+    {
+     "file": "motions/wave_3.png",
+     "x": 91,
+     "y": 112,
+     "w": 240,
+     "h": 271
+    }
+   ],
+   "frameMs": 120,
+   "holdMs": 600
+  },
+  "double-peace": {
+   "label": "両手ピース",
+   "frames": [
+    {
+     "file": "motions/double-peace_1.png",
+     "x": 32,
+     "y": 163,
+     "w": 288,
+     "h": 220
+    },
+    {
+     "file": "motions/double-peace_2.png",
+     "x": 40,
+     "y": 161,
+     "w": 272,
+     "h": 209
+    },
+    {
+     "file": "motions/double-peace_3.png",
+     "x": 84,
+     "y": 161,
+     "w": 184,
+     "h": 127
+    },
+    {
+     "file": "motions/double-peace_4.png",
+     "x": 42,
+     "y": 125,
+     "w": 268,
+     "h": 145
+    },
+    {
+     "file": "motions/double-peace_5.png",
+     "x": 34,
+     "y": 148,
+     "w": 284,
+     "h": 131
+    }
+   ],
+   "frameMs": 120,
+   "holdMs": 600
+  },
+  "salute": {
+   "label": "敬礼",
+   "frames": [
+    {
+     "file": "motions/salute_1.png",
+     "x": 50,
+     "y": 163,
+     "w": 281,
+     "h": 220
+    },
+    {
+     "file": "motions/salute_2.png",
+     "x": 62,
+     "y": 163,
+     "w": 269,
+     "h": 220
+    },
+    {
+     "file": "motions/salute_3.png",
+     "x": 40,
+     "y": 93,
+     "w": 291,
+     "h": 290
+    },
+    {
+     "file": "motions/salute_4.png",
+     "x": 37,
+     "y": 78,
+     "w": 294,
+     "h": 305
+    }
+   ],
+   "frameMs": 120,
+   "holdMs": 600
+  },
+  "stretch": {
+   "label": "伸び・万歳",
+   "frames": [
+    {
+     "file": "motions/stretch_1.png",
+     "x": 21,
+     "y": 163,
+     "w": 310,
+     "h": 220
+    },
+    {
+     "file": "motions/stretch_2.png",
+     "x": 0,
+     "y": 163,
+     "w": 351,
+     "h": 171
+    },
+    {
+     "file": "motions/stretch_3.png",
+     "x": 0,
+     "y": 141,
+     "w": 352,
+     "h": 53
+    },
+    {
+     "file": "motions/stretch_4.png",
+     "x": 6,
+     "y": 18,
+     "w": 340,
+     "h": 187
+    },
+    {
+     "file": "motions/stretch_5.png",
+     "x": 20,
+     "y": 14,
+     "w": 312,
+     "h": 193
+    },
+    {
+     "file": "motions/stretch_6.png",
+     "x": 35,
+     "y": 15,
+     "w": 282,
+     "h": 201
+    }
+   ],
+   "frameMs": 120,
+   "holdMs": 600
+  }
+ },
+ "fallbacks": {
+  "salute": "wave",
+  "stretch": "wave",
+  "double-peace": "peace-chest",
+  "guts": "thumbs-up",
+  "clasped": "thinking"
+ }
+}

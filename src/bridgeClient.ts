@@ -17,6 +17,10 @@ export interface BridgeCallbacks {
   onSpeak: (item: SpeakEventData, hasMore: () => boolean) => Promise<void>;
   onStop: () => void;
   onStatusChange?: (state: string) => void;
+  onAvatarChanged?: (
+    current: string | null,
+    avatars: { id: string; label: string }[],
+  ) => void;
 }
 
 interface ChannelItem {
@@ -509,6 +513,16 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
         }
       }
       voiceSel.value = data.current;
+      updateBadge();
+    });
+
+    es.addEventListener("avatar_changed", (ev) => {
+      markEventReceived();
+      const data = JSON.parse((ev as MessageEvent).data) as {
+        current: string | null;
+        avatars?: { id: string; label: string }[];
+      };
+      callbacks.onAvatarChanged?.(data.current ?? null, data.avatars ?? []);
       updateBadge();
     });
 

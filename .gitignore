@@ -30,3 +30,6 @@ bridge/voice_presets.json
 
 # Approval audit log
 bridge/approval_log.jsonl
+
+# Current avatar selection (user state)
+bridge/avatar_state.json

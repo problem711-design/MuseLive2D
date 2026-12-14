@@ -37,6 +37,7 @@ from config import (
     save_custom_voice_presets,
 )
 from approval import ApprovalRegistry
+import avatars as avatar_store
 from muse_client import MuseClient
 from router import AudioRouter, RouteMode
 from text_splitter import UtteranceChunk, build_utterances
@@ -74,6 +75,10 @@ class RouteRequest(BaseModel):
 
 class VoiceRequest(BaseModel):
     preset: str
+
+
+class AvatarRequest(BaseModel):
+    avatar: str
 
 
 class ApprovalCreateRequest(BaseModel):
@@ -419,6 +424,8 @@ async def _sse_stream(request: Request, client_name: str):
             yield f"event: status\ndata: {json.dumps({'state': 'idle'})}\n\n"
             yield f"event: route_changed\ndata: {json.dumps(router.snapshot())}\n\n"
             yield f"event: voice_changed\ndata: {json.dumps({'current': tts.current_preset_id, 'presets': cfg.voice_presets}, ensure_ascii=False)}\n\n"
+            avatar_payload = await asyncio.to_thread(avatar_store.avatars_payload)
+            yield f"event: avatar_changed\ndata: {json.dumps(avatar_payload, ensure_ascii=False)}\n\n"
             while True:
                 if await request.is_disconnected():
                     break
@@ -562,6 +569,66 @@ async def local_wav(filename: str, request: Request):
     if not _is_localhost(_client_ip(request)):
         raise HTTPException(status_code=403, detail="Localhost only")
     return _serve_wav(filename)
+
+
+def _avatars_payload() -> dict[str, Any]:
+    return avatar_store.avatars_payload()
+
+
+def _save_current_avatar(avatar_id: str) -> dict[str, Any] | None:
+    if not avatar_store.save_current_avatar(avatar_id):
+        return None
+    return _avatars_payload()
+
+
+async def _set_current_avatar(avatar_id: str) -> dict[str, Any]:
+    payload = await asyncio.to_thread(_save_current_avatar, avatar_id)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="Unknown avatar")
+    await broker.broadcast("avatar_changed", payload)
+    return {"ok": True, **payload}
+
+
+def _avatar_package(avatar_id: str) -> dict[str, Any]:
+    found = avatar_store.get_avatar(avatar_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Unknown avatar")
+    avatar_dir, decl = found
+    return avatar_store.package_manifest(avatar_dir, decl)
+
+
+def _avatar_file(avatar_id: str, rel_path: str) -> FileResponse:
+    found = avatar_store.get_avatar(avatar_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Unknown avatar")
+    target = avatar_store.resolve_avatar_file(found[0], rel_path)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(target)
+
+
+@local_app.get("/api/avatars")
+async def local_list_avatars(request: Request, authorization: str | None = Header(default=None)):
+    _require_local_auth(request, authorization)
+    return await asyncio.to_thread(_avatars_payload)
+
+
+@local_app.post("/api/avatar")
+async def local_set_avatar(req: AvatarRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_local_auth(request, authorization)
+    return await _set_current_avatar(req.avatar)
+
+
+@local_app.get("/api/avatars/{avatar_id}")
+async def local_avatar_package(avatar_id: str, request: Request, authorization: str | None = Header(default=None)):
+    _require_local_auth(request, authorization)
+    return await asyncio.to_thread(_avatar_package, avatar_id)
+
+
+@local_app.get("/api/avatars/{avatar_id}/files/{rel_path:path}")
+async def local_avatar_file(avatar_id: str, rel_path: str, request: Request, authorization: str | None = Header(default=None)):
+    _require_local_auth(request, authorization)
+    return _avatar_file(avatar_id, rel_path)
 
 
 if DIST_DIR.exists():
@@ -798,6 +865,31 @@ async def phone_respond_approval(approval_id: str, req: ApprovalRespondRequest, 
     if status in (200, 409, 410):
         await broker.broadcast("approval_resolved", result)
     return JSONResponse(result, status_code=status)
+
+
+@phone_app.get("/api/avatars")
+async def phone_list_avatars(request: Request, authorization: str | None = Header(default=None)):
+    _require_phone_auth_or_cookie(request, authorization)
+    return await asyncio.to_thread(_avatars_payload)
+
+
+@phone_app.post("/api/avatar")
+async def phone_set_avatar(req: AvatarRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_phone_auth(request, authorization)
+    return await _set_current_avatar(req.avatar)
+
+
+@phone_app.get("/api/avatars/{avatar_id}")
+async def phone_avatar_package(avatar_id: str, request: Request, authorization: str | None = Header(default=None)):
+    """スマホ向けダウンロード用マニフェスト（モーション宣言＋ファイル一覧＋ハッシュ）。"""
+    _require_phone_auth_or_cookie(request, authorization)
+    return await asyncio.to_thread(_avatar_package, avatar_id)
+
+
+@phone_app.get("/api/avatars/{avatar_id}/files/{rel_path:path}")
+async def phone_avatar_file(avatar_id: str, rel_path: str, request: Request, authorization: str | None = Header(default=None)):
+    _require_phone_auth_or_cookie(request, authorization)
+    return _avatar_file(avatar_id, rel_path)
 
 
 @phone_app.get("/avatar/{asset_path:path}")

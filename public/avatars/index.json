@@ -1,0 +1,21 @@
+{
+ "schema": 1,
+ "avatars": [
+  {
+   "id": "operator-01",
+   "label": "オペレーター",
+   "motions": [
+    "clasped",
+    "double-peace",
+    "guts",
+    "peace-chest",
+    "point-front",
+    "salute",
+    "stretch",
+    "thinking",
+    "thumbs-up",
+    "wave"
+   ]
+  }
+ ]
+}

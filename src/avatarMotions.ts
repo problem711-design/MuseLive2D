@@ -1,0 +1,241 @@
+// アバターパッケージ宣言に基づく腕モーション再生。
+// 宣言に無いモーションは引かず、fallbacks を辿って代替する。
+// 再生方式: 土台（腕消し立ち絵）は常時不透明で固定し、フレーム遷移は
+// 次フレームを不透明で下に置いて前フレームだけフェードアウトさせる
+// （両方向クロスフェードだと裏の髪が透けてチラつくため）。
+
+interface MotionFrame {
+  file: string;
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+}
+interface MotionDecl {
+  label: string;
+  frames: MotionFrame[];
+  frameMs?: number;
+  holdMs?: number;
+}
+interface AvatarDecl {
+  id: string;
+  label: string;
+  stage: { width: number; height: number };
+  base: string;
+  baseNoArms: string;
+  motions: Record<string, MotionDecl>;
+  fallbacks?: Record<string, string>;
+}
+interface AvatarIndex {
+  avatars: { id: string; label: string; motions: string[] }[];
+}
+
+export interface AvatarMotions {
+  play: (motionId: string) => boolean;
+  has: (motionId: string) => boolean;
+  currentAvatar: () => string | null;
+  /** ブリッジの avatar_changed 通知を受けて表示アバターを切り替える。 */
+  applyRemoteAvatar: (avatarId: string | null, avatars?: { id: string; label: string }[]) => void;
+}
+
+export async function initAvatarMotions(): Promise<AvatarMotions> {
+  const baseUrl = import.meta.env.BASE_URL;
+  const overlay = document.getElementById("avatar-motion-overlay") as HTMLElement | null;
+  const baseImg = document.getElementById("avatar-motion-base") as HTMLImageElement | null;
+  const frameA = document.getElementById("avatar-motion-frame-a") as HTMLImageElement | null;
+  const frameB = document.getElementById("avatar-motion-frame-b") as HTMLImageElement | null;
+  const chipsEl = document.getElementById("avatar-motions") as HTMLElement | null;
+  const selectEl = document.getElementById("avatar-select") as HTMLSelectElement | null;
+  const noop: AvatarMotions = {
+    play: () => false,
+    has: () => false,
+    currentAvatar: () => null,
+    applyRemoteAvatar: () => {},
+  };
+  if (!overlay || !baseImg || !frameA || !frameB) return noop;
+
+  let index: AvatarIndex;
+  try {
+    const res = await fetch(`${baseUrl}avatars/index.json`);
+    if (!res.ok) return noop;
+    index = (await res.json()) as AvatarIndex;
+  } catch {
+    return noop;
+  }
+  if (!index.avatars?.length) return noop;
+
+  const urlAvatar = new URLSearchParams(location.search).get("avatar");
+  let decl: AvatarDecl | null = null;
+  let playToken = 0;
+  let loadToken = 0;
+
+  const resolve = (motionId: string): string | null => {
+    if (!decl) return null;
+    const seen = new Set<string>();
+    let cur: string | undefined = motionId;
+    while (cur && !seen.has(cur)) {
+      if (Object.hasOwn(decl.motions, cur) && decl.motions[cur].frames?.length) return cur;
+      seen.add(cur);
+      cur = decl.fallbacks?.[cur];
+    }
+    return null;
+  };
+
+  const place = (img: HTMLImageElement, frame: MotionFrame) => {
+    if (!decl || !(decl.stage.width > 0) || !(decl.stage.height > 0)) return;
+    img.src = `${baseUrl}avatars/${decl.id}/${frame.file}`;
+    img.style.left = `${(frame.x / decl.stage.width) * 100}%`;
+    img.style.top = `${(frame.y / decl.stage.height) * 100}%`;
+    img.style.width = frame.w ? `${(frame.w / decl.stage.width) * 100}%` : "auto";
+    img.style.height = frame.h ? `${(frame.h / decl.stage.height) * 100}%` : "auto";
+  };
+
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  // src 切替直後に表示すると前の画像が一瞬残るため、デコード完了を待つ。
+  // 読込失敗・遅延時は再生を止めないよう短い上限で打ち切る。
+  const decodeReady = async (img: HTMLImageElement) => {
+    try {
+      await Promise.race([img.decode(), wait(500)]);
+    } catch {
+      // デコード失敗（404等）はそのまま進める
+    }
+  };
+
+  const resetFrames = () => {
+    for (const img of [frameA, frameB]) {
+      img.style.transition = "none";
+      img.style.opacity = "0";
+    }
+  };
+
+  async function play(motionId: string): Promise<boolean> {
+    const resolved = resolve(motionId);
+    if (!resolved || !decl || !overlay || !baseImg || !frameA || !frameB) return false;
+    const motion = decl.motions[resolved];
+    const token = ++playToken;
+    // 前回再生の最終フレームが残らないよう開始前にリセットする
+    resetFrames();
+    baseImg.src = `${baseUrl}avatars/${decl.id}/${decl.baseNoArms}`;
+    await decodeReady(baseImg);
+    if (token !== playToken) return true;
+    overlay.classList.remove("hidden");
+    const frameMs = motion.frameMs ?? 120;
+    const seq = [...motion.frames, ...[...motion.frames].reverse().slice(1)];
+    let front = frameA;
+    let back = frameB;
+    for (let i = 0; i < seq.length; i++) {
+      if (token !== playToken) return true;
+      place(back, seq[i]);
+      await decodeReady(back);
+      if (token !== playToken) return true;
+      back.style.transition = "none";
+      back.style.opacity = "1";
+      back.style.zIndex = "1";
+      front.style.zIndex = "2";
+      front.style.transition = `opacity ${Math.min(85, frameMs)}ms linear`;
+      front.style.opacity = "0";
+      [front, back] = [back, front];
+      const isHold = i === motion.frames.length - 1;
+      await wait(isHold ? (motion.holdMs ?? 600) : frameMs);
+    }
+    if (token === playToken) {
+      overlay.classList.add("hidden");
+      resetFrames();
+    }
+    return true;
+  }
+
+  const preload = (d: AvatarDecl) => {
+    const files = new Set<string>([d.baseNoArms]);
+    for (const motion of Object.values(d.motions)) {
+      for (const frame of motion.frames ?? []) files.add(frame.file);
+    }
+    for (const file of files) {
+      const img = new Image();
+      img.src = `${baseUrl}avatars/${d.id}/${file}`;
+      void img.decode().catch(() => {});
+    }
+  };
+
+  async function loadAvatar(avatarId: string) {
+    const token = ++loadToken;
+    let loaded: AvatarDecl;
+    try {
+      const res = await fetch(`${baseUrl}avatars/${encodeURIComponent(avatarId)}/avatar.json`);
+      if (!res.ok) return;
+      loaded = (await res.json()) as AvatarDecl;
+    } catch {
+      return;
+    }
+    // 高速切替で古い fetch が新しい宣言を上書きしない
+    if (token !== loadToken) return;
+    if (loaded.id !== avatarId) return;
+    if (!(loaded.stage?.width > 0) || !(loaded.stage?.height > 0)) return;
+    decl = loaded;
+    playToken++; // 再生中の旧アバターのモーションを止める
+    overlay?.classList.add("hidden");
+    resetFrames();
+    preload(decl);
+    if (selectEl) {
+      if (![...selectEl.options].some((o) => o.value === avatarId)) {
+        const opt = document.createElement("option");
+        opt.value = avatarId;
+        opt.textContent = decl.label ?? avatarId;
+        selectEl.appendChild(opt);
+      }
+      selectEl.value = avatarId;
+    }
+    if (chipsEl) {
+      chipsEl.replaceChildren();
+      for (const [id, motion] of Object.entries(decl.motions)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = motion.label ?? id;
+        btn.title = id;
+        btn.addEventListener("click", () => void play(id));
+        chipsEl.appendChild(btn);
+      }
+    }
+  }
+
+  if (selectEl) {
+    selectEl.replaceChildren();
+    for (const a of index.avatars) {
+      const opt = document.createElement("option");
+      opt.value = a.id;
+      opt.textContent = a.label;
+      selectEl.appendChild(opt);
+    }
+    selectEl.addEventListener("change", () => void loadAvatar(selectEl.value));
+  }
+
+  const initial =
+    urlAvatar && index.avatars.some((a) => a.id === urlAvatar)
+      ? urlAvatar
+      : index.avatars[0].id;
+  await loadAvatar(initial);
+
+  return {
+    play: (motionId) => {
+      if (!resolve(motionId)) return false;
+      void play(motionId);
+      return true;
+    },
+    has: (motionId) => resolve(motionId) !== null,
+    currentAvatar: () => decl?.id ?? null,
+    applyRemoteAvatar: (avatarId, avatars) => {
+      if (selectEl && avatars?.length) {
+        const known = new Set([...selectEl.options].map((o) => o.value));
+        for (const a of avatars) {
+          if (known.has(a.id)) continue;
+          const opt = document.createElement("option");
+          opt.value = a.id;
+          opt.textContent = a.label;
+          selectEl.appendChild(opt);
+        }
+      }
+      if (avatarId && avatarId !== decl?.id) void loadAvatar(avatarId);
+    },
+  };
+}

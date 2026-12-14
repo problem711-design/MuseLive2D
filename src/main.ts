@@ -2,6 +2,7 @@
 import { IkiMotion, IkiPlayer } from "@ikijs/engine";
 import { loadIkiModel } from "@ikijs/format";
 import { initBridgeUI, type SpeakEventData } from "./bridgeClient";
+import { initAvatarMotions } from "./avatarMotions";
 
 const statusEl = document.getElementById("status") as HTMLElement;
 function setStatus(text: string, error = false) {
@@ -53,6 +54,8 @@ async function main() {
   if (loadResult.failedTextures.length > 0) {
     setStatus(`警告: ${loadResult.failedTextures.length} 件のテクスチャが読み込めませんでした`, true);
   }
+
+  const avatarMotions = await initAvatarMotions();
 
   const motion = new IkiMotion(
     model,
@@ -915,8 +918,17 @@ async function main() {
         }
       }
     }
+    let avatarMotionPlayed = false;
     if (item.motion != null && model.motions && model.motions[item.motion]) {
       motion.playMotion(item.motion, 0);
+    } else if (item.motion != null) {
+      // 宣言に無いモーションは avatarMotions 側でフォールバック／無再生
+      avatarMotionPlayed = avatarMotions.play(item.motion);
+    }
+    // motion と pose が同時指定でもオーバーレイは1つしか出せない。
+    // 後続の play() が直前を打ち消さないよう、再生済みなら pose 側は引かない。
+    if (!avatarMotionPlayed && item.pose != null && avatarMotions.has(item.pose)) {
+      avatarMotions.play(item.pose);
     }
     if (item.handL !== undefined || item.handR !== undefined || item.pose !== undefined) {
       if (voice.prevHandPose === null) {
@@ -1075,6 +1087,9 @@ async function main() {
   initBridgeUI({
     onSpeak: (item, hasMore) => playBridgeSpeak(item, hasMore),
     onStop: () => stopVoice("manual"),
+    onAvatarChanged: (current, avatars) => {
+      avatarMotions.applyRemoteAvatar(current, avatars);
+    },
     onStatusChange: (st) => {
       if (st === "thinking") {
         // 考え中は腕組み＋うつむき。元のポーズは終了時に戻す。

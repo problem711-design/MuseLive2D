@@ -25,6 +25,11 @@
   <body>
     <div id="app">
       <canvas id="stage"></canvas>
+      <div id="avatar-motion-overlay" class="hidden">
+        <img id="avatar-motion-base" alt="" />
+        <img id="avatar-motion-frame-a" alt="" />
+        <img id="avatar-motion-frame-b" alt="" />
+      </div>
 
       <aside id="controls" class="panel">
         <h1>アバター ビューア</h1>
@@ -48,6 +53,12 @@
 
         <h2>モーション</h2>
         <div id="motions" class="btn-grid"></div>
+
+        <h2>アバター</h2>
+        <div class="row">
+          <select id="avatar-select"></select>
+        </div>
+        <div id="avatar-motions" class="btn-grid"></div>
 
         <h2>手の形（左手）</h2>
         <div id="hand-l" class="btn-grid"></div>

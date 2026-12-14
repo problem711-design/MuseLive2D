@@ -425,7 +425,15 @@ body.light #chat-input {
   background: rgba(255, 40, 60, 0.95);
   transform: scale(1.05);
 }
-/* スマホWebView埋め込み: アバターと吹き出しだけ出す */
+/* スマホWebView埋め込み: アバターだけ出す。
+   発話テキストはスマホ側の右側ログパネルが担うので吹き出しは出さない
+   （胴体に重なって大きく出る問題への対処）。背景はスマホ側の
+   格納庫風背景を透かすため透明にする。 */
+html:has(body.embed-phone),
+body.embed-phone,
+body.embed-phone #stage {
+  background: transparent !important;
+}
 body.embed-phone .panel,
 body.embed-phone #chat-bar,
 body.embed-phone #params,
@@ -433,6 +441,26 @@ body.embed-phone #status,
 body.embed-phone #panel-toggle,
 body.embed-phone #hud-shutdown-btn,
 body.embed-phone #audio-unlock-btn,
-body.embed-phone #hint {
+body.embed-phone #hint,
+body.embed-phone #speech-bubble,
+body.embed-phone #chat-log,
+body.embed-phone #hud-top {
   display: none !important;
 }
+
+#avatar-motion-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 100%;
+  aspect-ratio: 1 / 2;
+  max-width: 100%;
+  pointer-events: none;
+  z-index: 5;
+}
+#avatar-motion-overlay.hidden { display: none; }
+#avatar-motion-overlay img { position: absolute; }
+#avatar-motion-base { inset: 0; width: 100%; height: 100%; opacity: 1; z-index: 0; }
+#avatar-motion-frame-a, #avatar-motion-frame-b { opacity: 0; }

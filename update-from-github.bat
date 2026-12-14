@@ -11,7 +11,15 @@ set "TMP_DIR=%TEMP%\muselive2d-update"
 set "ZIP_FILE=%TMP_DIR%\main.zip"
 
 echo [Update] Downloading latest from GitHub...
-if exist "%TMP_DIR%" rmdir /s /q "%TMP_DIR%"
+if exist "%TMP_DIR%" echo [Update] Decoding avatar images (.png.b64 -^> .png)...
+powershell -NoProfile -Command "Get-ChildItem -Path 'public\avatars' -Recurse -Filter '*.png.b64' -ErrorAction SilentlyContinue | ForEach-Object { $out = $_.FullName -replace '\.b64$',''; [IO.File]::WriteAllBytes($out, [Convert]::FromBase64String((Get-Content $_.FullName -Raw))) }"
+if errorlevel 1 (
+  echo [Update] Avatar image decode failed.
+  pause
+  exit /b 1
+)
+
+rmdir /s /q "%TMP_DIR%"
 mkdir "%TMP_DIR%"
 powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri $env:ZIP_URL -OutFile $env:ZIP_FILE"
 if errorlevel 1 (
@@ -44,7 +52,15 @@ if %errorlevel% GEQ 8 (
   exit /b 1
 )
 
+echo [Update] Decoding avatar images (.png.b64 -^> .png)...
+powershell -NoProfile -Command "Get-ChildItem -Path 'public\avatars' -Recurse -Filter '*.png.b64' -ErrorAction SilentlyContinue | ForEach-Object { $out = $_.FullName -replace '\.b64$',''; [IO.File]::WriteAllBytes($out, [Convert]::FromBase64String((Get-Content $_.FullName -Raw))) }"
+if errorlevel 1 (
+  echo [Update] Avatar image decode failed.
+  pause
+  exit /b 1
+)
+
 rmdir /s /q "%TMP_DIR%"
-echo [Update] Done. Restart the bridge with start-live2d.bat.
+echo [Update] Done. Rebuild the viewer (npm run build) if src changed, then restart the bridge with start-live2d.bat.
 pause
 endlocal
