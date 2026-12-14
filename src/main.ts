@@ -68,7 +68,8 @@ async function main() {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     if (w === 0 || h === 0) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // UHD 620 級の内蔵GPU前提で解像度を抑える（DPR2は描画負荷が4倍）
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     const aspect = w / h;
@@ -1355,6 +1356,14 @@ async function main() {
   };
   requestAnimationFrame(tick);
   player.start();
+  // モーション再生中は Live2D キャンバスが隠れているので描画ループを止める。
+  // 隠れたまま WebGL 描画を回し続けると内蔵GPUでモーションが重くなる。
+  let playerRunning = true;
+  new MutationObserver(() => {
+    const playing = document.body.classList.contains("motion-playing");
+    if (playing && playerRunning) { player.stop(); playerRunning = false; }
+    else if (!playing && !playerRunning) { player.start(); playerRunning = true; }
+  }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
   w.__ikiReady = true;
   if (loadResult.failedTextures.length === 0) setStatus("準備完了");

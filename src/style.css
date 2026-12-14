@@ -552,6 +552,20 @@ body.embed-phone #hud-top {
 body.motion-playing #stage {
   visibility: hidden;
 }
+/* モーション再生中は重い装飾を止める（内蔵GPU対策）:
+   backdrop-filter のぼかしと蒸気アニメは全画面再描画を誘発する */
+body.motion-playing .panel,
+body.motion-playing #speech-bubble {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body.motion-playing .hangar-steam {
+  animation-play-state: paused;
+}
+#avatar-motion-frame-a, #avatar-motion-frame-b {
+  will-change: opacity;
+  transform: translateZ(0);
+}
 #avatar-motion-overlay.hidden { display: none; }
 #avatar-motion-overlay img { position: absolute; }
 #avatar-motion-base { inset: 0; width: 100%; height: 100%; opacity: 1; z-index: 0; }

@@ -83,7 +83,13 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
 
   const place = (img: HTMLImageElement, frame: MotionFrame) => {
     if (!decl || !(decl.stage.width > 0) || !(decl.stage.height > 0)) return;
-    img.src = `${baseUrl}avatars/${decl.id}/${frame.file}`;
+    const src = `${baseUrl}avatars/${decl.id}/${frame.file}`;
+    // 同じ画像の再設定はデコードし直しになるので避ける（逆再生で頻出）。
+    // 読込失敗時（naturalWidth 0）は再設定してリトライする。
+    if (img.dataset.src !== src || (img.complete && img.naturalWidth === 0)) {
+      img.dataset.src = src;
+      img.src = src;
+    }
     img.style.left = `${(frame.x / decl.stage.width) * 100}%`;
     img.style.top = `${(frame.y / decl.stage.height) * 100}%`;
     img.style.width = frame.w ? `${(frame.w / decl.stage.width) * 100}%` : "auto";
@@ -95,8 +101,10 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
   // src 切替直後に表示すると前の画像が一瞬残るため、デコード完了を待つ。
   // 読込失敗・遅延時は再生を止めないよう短い上限で打ち切る。
   const decodeReady = async (img: HTMLImageElement) => {
+    if (img.dataset.decoded === img.dataset.src && img.naturalWidth > 0) return;
     try {
       await Promise.race([img.decode(), wait(500)]);
+      if (img.complete && img.naturalWidth > 0) img.dataset.decoded = img.dataset.src;
     } catch {
       // デコード失敗（404等）はそのまま進める
     }
@@ -154,7 +162,11 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     const token = ++playToken;
     // 前回再生の最終フレームが残らないよう開始前にリセットする
     resetFrames();
-    baseImg.src = `${baseUrl}avatars/${decl.id}/${decl.baseNoArms}`;
+    const baseSrc = `${baseUrl}avatars/${decl.id}/${decl.baseNoArms}`;
+    if (baseImg.dataset.src !== baseSrc || (baseImg.complete && baseImg.naturalWidth === 0)) {
+      baseImg.dataset.src = baseSrc;
+      baseImg.src = baseSrc;
+    }
     try {
       await decodeReady(baseImg);
     } catch {
