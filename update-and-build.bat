@@ -3,6 +3,7 @@ rem Update from GitHub, then rebuild the viewer (dist).
 rem Run this instead of update-from-github.bat when you want
 rem the bridge update and the viewer rebuild in one go.
 rem Stop the bridge before running.
+rem ASCII only, CRLF line endings: cmd.exe misparses LF-only batch files.
 setlocal
 cd /d "%~dp0"
 
@@ -37,3 +38,4 @@ if errorlevel 1 (
 echo [Update+Build] Done. Start the bridge with start-live2d.bat.
 pause
 endlocal
+exit /b 0
