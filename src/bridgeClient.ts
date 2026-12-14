@@ -492,7 +492,16 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
 
     es.addEventListener("voice_changed", (ev) => {
       markEventReceived();
-      const data = JSON.parse((ev as MessageEvent).data) as { current: string };
+      const data = JSON.parse((ev as MessageEvent).data) as { current: string; presets?: PresetItem[] };
+      if (data.presets) {
+        voiceSel.replaceChildren();
+        for (const preset of data.presets) {
+          const opt = document.createElement("option");
+          opt.value = preset.id;
+          opt.textContent = preset.label;
+          voiceSel.appendChild(opt);
+        }
+      }
       voiceSel.value = data.current;
       updateBadge();
     });
