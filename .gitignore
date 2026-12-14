@@ -36,5 +36,6 @@ bridge/avatar_state.json
 
 # Live2D official sample model materials (local placement only, no redistribution)
 public/avatars/haru-greeter/runtime/
+public/avatars/zundamon/runtime/
 # Cubism Core runtime (proprietary, local placement only)
 public/live2dcubismcore.min.js

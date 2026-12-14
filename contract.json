@@ -1,0 +1,614 @@
+{
+ "contract_version": 1,
+ "canonical_repo": "MuseLive2D",
+ "surfaces": {
+  "local": {
+   "port": 8765,
+   "app": "local_app",
+   "clients": [
+    "pc-viewer"
+   ]
+  },
+  "muse": {
+   "port": 8766,
+   "app": "muse_app",
+   "clients": [
+    "muse-vm"
+   ]
+  },
+  "phone": {
+   "port": 8767,
+   "app": "phone_app",
+   "clients": [
+    "android",
+    "phone-webview-viewer"
+   ]
+  }
+ },
+ "routes": {
+  "local": [
+   {
+    "method": "GET",
+    "path": "/api/health",
+    "auth": "localhost"
+   },
+   {
+    "method": "GET",
+    "path": "/api/local-auth",
+    "auth": "localhost+host"
+   },
+   {
+    "method": "GET",
+    "path": "/api/channels",
+    "auth": "local_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/voice",
+    "auth": "local_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/voice",
+    "auth": "local_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/route",
+    "auth": "local_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/route",
+    "auth": "local_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/jiritsu",
+    "auth": "local_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/jiritsu",
+    "auth": "local_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/talk",
+    "auth": "local_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/stop",
+    "auth": "local_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/shutdown",
+    "auth": "local_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/events",
+    "auth": "local_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/wav/{filename}",
+    "auth": "localhost"
+   },
+   {
+    "method": "GET",
+    "path": "/api/avatars",
+    "auth": "local_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/avatar",
+    "auth": "local_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/avatars/{avatar_id}",
+    "auth": "local_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/avatars/{avatar_id}/files/{rel_path:path}",
+    "auth": "local_token"
+   }
+  ],
+  "muse": [
+   {
+    "method": "POST",
+    "path": "/api/speak",
+    "auth": "muse_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/voice",
+    "auth": "muse_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/voice",
+    "auth": "muse_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/voice/register",
+    "auth": "muse_token"
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/voice/{preset_id}",
+    "auth": "muse_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/approval",
+    "auth": "muse_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/approval/{approval_id}",
+    "auth": "muse_token"
+   }
+  ],
+  "phone": [
+   {
+    "method": "GET",
+    "path": "/api/health",
+    "auth": "phone_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/heartbeat",
+    "auth": "phone_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/playback_started",
+    "auth": "phone_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/events",
+    "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "GET",
+    "path": "/api/wav/{filename}",
+    "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "GET",
+    "path": "/api/voice",
+    "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "POST",
+    "path": "/api/voice",
+    "auth": "phone_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/route",
+    "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "POST",
+    "path": "/api/route",
+    "auth": "phone_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/jiritsu",
+    "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "POST",
+    "path": "/api/jiritsu",
+    "auth": "phone_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/channels",
+    "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "POST",
+    "path": "/api/talk",
+    "auth": "phone_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/stop",
+    "auth": "phone_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/approval/{approval_id}/respond",
+    "auth": "phone_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/avatars",
+    "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "POST",
+    "path": "/api/avatar",
+    "auth": "phone_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/avatars/{avatar_id}",
+    "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "GET",
+    "path": "/api/avatars/{avatar_id}/files/{rel_path:path}",
+    "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "GET",
+    "path": "/avatar/{asset_path:path}",
+    "auth": "phone_token_or_cookie"
+   }
+  ]
+ },
+ "sse_events": {
+  "status": {
+   "keys": [
+    "state"
+   ],
+   "values": {
+    "state": [
+     "idle",
+     "thinking",
+     "speaking"
+    ]
+   }
+  },
+  "subtitle": {
+   "keys": [
+    "turn_id",
+    "role",
+    "text"
+   ],
+   "optional_keys": [
+    "channel"
+   ],
+   "values": {
+    "role": [
+     "user",
+     "muse",
+     "system"
+    ]
+   }
+  },
+  "speak": {
+   "keys": [
+    "seq",
+    "wav_url",
+    "text",
+    "speech_text",
+    "expression",
+    "motion",
+    "handL",
+    "handR",
+    "pose",
+    "target",
+    "expires_at",
+    "playback_speed"
+   ],
+   "values": {
+    "target": [
+     "pc",
+     "phone",
+     "none"
+    ]
+   }
+  },
+  "stop": {
+   "keys": [
+    "generation"
+   ]
+  },
+  "error": {
+   "keys": [
+    "message"
+   ]
+  },
+  "route_changed": {
+   "keys": [
+    "override",
+    "target",
+    "pc_online",
+    "phone_online",
+    "phone_muted",
+    "phone_playing"
+   ],
+   "values": {
+    "override": [
+     "auto",
+     "pc",
+     "phone",
+     "mute"
+    ],
+    "target": [
+     "pc",
+     "phone",
+     "none"
+    ]
+   }
+  },
+  "voice_changed": {
+   "keys": [
+    "current",
+    "presets",
+    "role"
+   ],
+   "note": "phone購読者にはpresets[].roleとroleをid/version/labelに絞る"
+  },
+  "jiritsu_changed": {
+   "keys": [
+    "enabled",
+    "interval_min",
+    "min_interval_min",
+    "max_interval_min",
+    "hourly_cap",
+    "fires_last_hour",
+    "consecutive_failures",
+    "in_flight",
+    "next_due_in_sec",
+    "next_due_blocked_reason"
+   ]
+  },
+  "avatar_changed": {
+   "keys": [
+    "current",
+    "avatars"
+   ],
+   "avatar_keys": [
+    "id",
+    "label",
+    "motions",
+    "fallbacks"
+   ]
+  },
+  "approval_request": {
+   "keys": [
+    "id",
+    "title",
+    "detail",
+    "level",
+    "code",
+    "expires_at",
+    "status"
+   ],
+   "values": {
+    "level": [
+     "L1",
+     "L2",
+     "L3"
+    ],
+    "status": [
+     "pending"
+    ]
+   }
+  },
+  "approval_resolved": {
+   "keys": [
+    "id",
+    "status",
+    "level",
+    "via"
+   ]
+  },
+  "playback_started": {
+   "keys": [
+    "seq"
+   ]
+  }
+ },
+ "phone_native_sse_handled": [
+  "status",
+  "subtitle",
+  "route_changed",
+  "voice_changed",
+  "jiritsu_changed",
+  "stop",
+  "speak",
+  "approval_request",
+  "approval_resolved",
+  "error"
+ ],
+ "phone_native_sse_ignored": [
+  "avatar_changed",
+  "playback_started"
+ ],
+ "tags": {
+  "expressions": {
+   "smile": "smile",
+   "laugh": "laugh",
+   "angry": "angry",
+   "sad": "sad",
+   "surprised": "surprised",
+   "nervous": "nervous",
+   "relieved": "relieved",
+   "shy": "shy",
+   "normal": "normal"
+  },
+  "head_motions": {
+   "nod": "Nod",
+   "shake": "Shake",
+   "tilt": "Tilt",
+   "flinch": "Flinch",
+   "bounce": "Bounce",
+   "droop": "Droop"
+  },
+  "preset_motion_ids": [
+   "peace-chest",
+   "point-front",
+   "thumbs-up",
+   "thinking",
+   "clasped",
+   "guts",
+   "wave",
+   "double-peace",
+   "salute",
+   "stretch"
+  ],
+  "hands": {
+   "point": "point",
+   "fist": "fist",
+   "peace": "peace",
+   "open": "open",
+   "normal": "normal"
+  },
+  "poses": {
+   "crossed": "crossed",
+   "hips": "hips",
+   "normal": "normal"
+  },
+  "declared_motion_ids": "全avatar.jsonのmotionsキーを自動取り込み（タグは小文字化して引き、値は宣言表記のまま送る）",
+  "declared_expression_ids": "全avatar.jsonのexpressionsキーを自動取り込み（タグは小文字化して引き、値は宣言表記のまま送る。例 [zunda-exp-angry]）"
+ },
+ "avatar_declaration": {
+  "index": {
+   "file": "public/avatars/index.json",
+   "keys": [
+    "schema",
+    "avatars"
+   ],
+   "avatar_keys": [
+    "id",
+    "label",
+    "motions"
+   ]
+  },
+  "avatar": {
+   "file": "public/avatars/<id>/avatar.json",
+   "required": [
+    "schema",
+    "id",
+    "label",
+    "stage",
+    "motions"
+   ],
+   "optional": [
+    "kind",
+    "model",
+    "idleMotion",
+    "base",
+    "baseNoArms",
+    "fallbacks",
+    "expressionMotions",
+    "expressions"
+   ],
+   "id_pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+   "id_must_equal_dirname": true,
+   "motion_keys": [
+    "label",
+    "description",
+    "frames",
+    "frameMs",
+    "holdMs",
+    "cubismIndex",
+    "durationMs"
+   ],
+   "frame_keys": [
+    "file",
+    "x",
+    "y",
+    "w",
+    "h"
+   ],
+   "playable": "cubismIndexが0以上の整数、またはframesが非空で全要素にfile文字列がある",
+   "expression_keys": [
+    "name",
+    "label",
+    "description"
+   ],
+   "expressions": "タグID->{name: model3.json内の表情名, label: チップ表示, description: 対応表}。タグIDは宣言モーションIDと同様に自動取り込みされ [zunda-exp-angry] 等で直接引ける。表情ファイルは同時に1つだけ適用（顔+ポーズの重ね不可）。解除は通常（リセット）",
+   "durationMs": "cubism方式の任意キー。待機モーションが無いモデルで、1周の長さ(ms)を過ぎたらニュートラルへフェード復帰するための値"
+  },
+  "not_yet_in_main": [
+   "cubismGroup"
+  ]
+ },
+ "auth": {
+  "local_token": "PCビューア専用。localhostのみ。/api/local-authで配布（Host検証あり）",
+  "muse_token": "Muse VM専用。localhostまたはTailscale IP（allowed_muse_ips設定時はその範囲）",
+  "phone_token": "Android専用。Bearerヘッダ、または一部GETで?token=クエリ",
+  "avatar_cookie": "phone_tokenから派生した用途限定Cookie（muse_avatar_session）。生トークンは入れない。WebViewサブリソース用にGET系のみ許可し、POSTは不可"
+ },
+ "phone_native_calls": [
+  [
+   "POST",
+   "/api/talk"
+  ],
+  [
+   "GET",
+   "/api/channels"
+  ],
+  [
+   "GET",
+   "/api/voice"
+  ],
+  [
+   "POST",
+   "/api/voice"
+  ],
+  [
+   "GET",
+   "/api/jiritsu"
+  ],
+  [
+   "POST",
+   "/api/jiritsu"
+  ],
+  [
+   "POST",
+   "/api/playback_started"
+  ],
+  [
+   "POST",
+   "/api/stop"
+  ],
+  [
+   "POST",
+   "/api/approval/{approval_id}/respond"
+  ],
+  [
+   "GET",
+   "/api/avatars"
+  ],
+  [
+   "GET",
+   "/api/avatars/{avatar_id}"
+  ],
+  [
+   "GET",
+   "/api/avatars/{avatar_id}/files/{rel_path:path}"
+  ],
+  [
+   "POST",
+   "/api/avatar"
+  ],
+  [
+   "GET",
+   "/api/events"
+  ],
+  [
+   "POST",
+   "/api/heartbeat"
+  ],
+  [
+   "GET",
+   "/avatar/{asset_path:path}"
+  ]
+ ]
+}

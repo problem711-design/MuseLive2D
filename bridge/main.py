@@ -502,6 +502,7 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
         reply.text,
         tts_mode=ch.tts_mode,
         extra_motion_ids=avatar_store.declared_motion_ids(),
+        extra_expression_ids=avatar_store.declared_expression_ids(),
     )
     await broker.broadcast(
         "subtitle",
@@ -870,6 +871,7 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
         default_handR=req.handR,
         default_pose=req.pose,
         extra_motion_ids=avatar_store.declared_motion_ids(),
+        extra_expression_ids=avatar_store.declared_expression_ids(),
     )
     # 音声ミラー等の自発発話直後に自立モードが重ならないよう沈黙を数え直す
     jiritsu.note_user_activity(time.monotonic())

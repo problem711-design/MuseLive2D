@@ -76,15 +76,15 @@ async function loadRuntime(baseUrl: string): Promise<AnyObj> {
 // 表情タグ → 標準パラメータの目標値。モデルに無いパラメータは無視される。
 // 符号・強さはハル（受付）で目視確認前提の近似値。
 const EXPRESSIONS: Record<string, Record<string, number>> = {
-  smile: { ParamEyeLSmile: 0.8, ParamEyeRSmile: 0.8, ParamMouthForm: 1, ParamTere: 0.3 },
-  laugh: { ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamMouthForm: 1, ParamTere: 0.4 },
+  smile: { ParamEyeLSmile: 0.8, ParamEyeRSmile: 0.8, ParamMouthForm: 1, ParamTere: 0.3, ParamCheek: 0.3 },
+  laugh: { ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamMouthForm: 1, ParamTere: 0.4, ParamCheek: 0.4 },
   angry: {
     ParamBrowLAngle: -1, ParamBrowRAngle: -1,
     ParamBrowLY: -0.6, ParamBrowRY: -0.6, ParamMouthForm: -1,
   },
   sad: {
     ParamBrowLAngle: 1, ParamBrowRAngle: 1,
-    ParamBrowLY: -0.4, ParamBrowRY: -0.4, ParamMouthForm: -0.8, ParamTear: 0.8,
+    ParamBrowLY: -0.4, ParamBrowRY: -0.4, ParamMouthForm: -0.8, ParamTear: 0.8, ParamTears: 0.8,
   },
   surprised: {
     ParamBrowLY: 1, ParamBrowRY: 1,
@@ -92,12 +92,12 @@ const EXPRESSIONS: Record<string, Record<string, number>> = {
   },
   nervous: {
     ParamBrowLAngle: 0.7, ParamBrowRAngle: 0.7,
-    ParamMouthForm: -0.5, ParamTere: 1,
+    ParamMouthForm: -0.5, ParamTere: 1, ParamCheek: 0.6, ParamSweat: 0.5,
   },
-  relieved: { ParamEyeLSmile: 0.5, ParamEyeRSmile: 0.5, ParamMouthForm: 0.6, ParamTere: 0.2 },
+  relieved: { ParamEyeLSmile: 0.5, ParamEyeRSmile: 0.5, ParamMouthForm: 0.6, ParamTere: 0.2, ParamCheek: 0.2 },
   shy: {
     ParamBrowLAngle: 0.5, ParamBrowRAngle: 0.5,
-    ParamEyeLSmile: 0.4, ParamEyeRSmile: 0.4, ParamMouthForm: 0.4, ParamTere: 1,
+    ParamEyeLSmile: 0.4, ParamEyeRSmile: 0.4, ParamMouthForm: 0.4, ParamTere: 1, ParamCheek: 1,
   },
 };
 
@@ -126,11 +126,22 @@ const TAG_MOTIONS: Record<
 export interface CubismAvatar {
   /** モデルを読み込んで表示する。失敗時は例外（呼び出し側で従来アバター維持）。
    * idleIndex は待機モーションの通し番号。モーション終了後と表示開始時に
-   * これを再生してニュートラルへ戻す（省略時は戻し先なし）。 */
-  show: (modelUrl: string, idleIndex?: number | null) => Promise<void>;
+   * これを再生してニュートラルへ戻す（省略時は戻し先なし）。
+   * expressions はタグID→model3.json の表情名（exp_angry 等）。
+   * neutralExpression は表情解除時に戻すタグID（省略時は表情リセット）。 */
+  show: (
+    modelUrl: string,
+    idleIndex?: number | null,
+    expressions?: Record<string, string>,
+    neutralExpression?: string | null,
+  ) => Promise<void>;
   hide: () => void;
   isVisible: () => boolean;
-  playMotion: (index: number) => boolean;
+  /** durationMs を渡すとその時間（1周）後にニュートラルへ戻す。
+   * 待機モーションが無いモデル（ずんだもん）用。素材の Loop 指定に
+   * 関わらず表示ライブラリは1周で終わるが、最終ポーズが残るため
+   * パラメータをデフォルト値へフェードさせて戻す */
+  playMotion: (index: number, durationMs?: number) => boolean;
   playTag: (tag: string) => boolean;
   setExpression: (id: string | null) => void;
   setMouth: (value: number) => void;
@@ -150,6 +161,17 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
   const gaze = { x: 0, y: 0 };
   let tagMotion: { id: string; startedAt: number } | null = null;
   let idleIndex: number | null = null;
+  let declaredExpressions: Record<string, string> = {};
+  let declaredExpressionActive = false;
+  let neutralExpression: string | null = null;
+  let motionStopTimer: ReturnType<typeof setTimeout> | null = null;
+  let motionToken = 0;
+  // モーション終了後にパラメータをデフォルトへ戻すフェード
+  let neutralFade: {
+    startedAt: number;
+    from: Map<string, { from: number; def: number }>;
+  } | null =
+    null;
   let idleAttemptAt = 0;
   let resizeObserver: ResizeObserver | null = null;
   let showChain: Promise<void> = Promise.resolve();
@@ -212,6 +234,77 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     );
   };
 
+  const clearMotionStop = () => {
+    if (motionStopTimer !== null) {
+      clearTimeout(motionStopTimer);
+      motionStopTimer = null;
+    }
+  };
+
+  const stopMotions = () => {
+    clearMotionStop();
+    motionToken++;
+    try {
+      model?.internalModel?.motionManager?.stopAllMotions?.();
+    } catch {
+      // 止められなくても表示は続ける
+    }
+  };
+
+  // 待機モーションが無いモデルは、モーション終了後も最終ポーズの
+  // パラメータが残る（ハルは待機モーションで戻している）。
+  // 全パラメータをデフォルト値へ短くフェードさせてニュートラルへ戻す。
+  // 物理演算・呼吸・視線・口パク系は対象外（各機構が毎フレーム書くため）。
+  const startNeutralFade = () => {
+    const core = model?.internalModel?.coreModel;
+    if (!core?.getParameterValueById || !core?.getParameterDefaultValue) return;
+    const ids: unknown = core._model?.parameters?.ids;
+    if (!ids || typeof ids !== "object") return;
+    const from = new Map<string, { from: number; def: number }>();
+    let i = 0;
+    for (const id of Object.values(ids as Record<string, unknown>)) {
+      const index = i++;
+      if (typeof id !== "string") continue;
+      if (
+        /Physics|Hair|Breath/.test(id) ||
+        id === "ParamEyeBallX" ||
+        id === "ParamEyeBallY" ||
+        id === "ParamMouthOpenY"
+      ) {
+        continue;
+      }
+      try {
+        const cur = core.getParameterValueById(id) as number;
+        const def = core.getParameterDefaultValue(index) as number;
+        if (Math.abs(cur - def) > 0.001) from.set(id, { from: cur, def });
+      } catch {
+        // 読めないパラメータは対象外
+      }
+    }
+    if (from.size) neutralFade = { startedAt: performance.now(), from };
+  };
+
+  // 宣言表情の解除。hide やモデル再利用の再表示でも残らないよう共通化する
+  const resetDeclaredExpression = () => {
+    if (!declaredExpressionActive) return;
+    declaredExpressionActive = false;
+    const neutralName = neutralExpression
+      ? declaredExpressions[neutralExpression]
+      : undefined;
+    try {
+      if (neutralName && model?.expression) {
+        const p = model.expression(neutralName) as
+          | Promise<unknown>
+          | undefined;
+        p?.catch?.(() => {});
+      } else {
+        model?.internalModel?.motionManager?.expressionManager?.resetExpression?.();
+      }
+    } catch {
+      // 表情が無いモデルでは何もしない
+    }
+  };
+
   const applyParams = () => {
     if (!model) return;
     ensureIdle();
@@ -229,6 +322,26 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     // 終了後に表情タグの顔へ戻す。モーションが無い文では従来通り
     // 表情タグで顔を作る。差分アバター側は表情＋モーション組み合わせのまま。
     const acting = motionActing();
+    // ニュートラル復帰フェード（表情・視線・口パクの上書きより前に書く。
+    // それらは後段で上書きされるため競合しない）
+    if (neutralFade && acting) {
+      // モーションがまだ終わっていない（ロード遅延等）間は
+      // 最終ポーズを拾い直し、フェード開始を後ろへずらす
+      startNeutralFade();
+    } else if (neutralFade) {
+      const t = (performance.now() - neutralFade.startedAt) / 600;
+      const k = t >= 1 ? 1 : t * t * (3 - 2 * t);
+      for (const [id, v] of neutralFade.from) {
+        set(id, v.from + (v.def - v.from) * k);
+      }
+      // 保存しないと次フレームの loadParameters で最終ポーズへ巻き戻る
+      try {
+        model.internalModel?.coreModel?.saveParameters?.();
+      } catch {
+        // 保存できなくてもそのフレームの描画には効く
+      }
+      if (t >= 1) neutralFade = null;
+    }
     // 表情は目標値へ滑らかに寄せる（瞬時切替だと顔が跳ぶ）。
     // 再生中は一切書かない（0 を書くとモーション側の顔を潰す）。
     // exprValues は凍結し、終了後にそのまま表情タグの顔へ戻る。
@@ -293,9 +406,17 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     }
   };
 
-  const showImpl = async (modelUrl: string, idle?: number | null) => {
-      idleIndex = typeof idle === "number" ? idle : null;
-      idleAttemptAt = 0;
+  const showImpl = async (
+    modelUrl: string,
+    idle?: number | null,
+    expressions?: Record<string, string>,
+    neutral?: string | null,
+  ) => {
+      // 状態の確定はロード成功後。切替中・失敗時に表示中アバター
+      // （ハル等）へ新アバターの待機・表情宣言が漏れないようにする
+      const nextIdle = typeof idle === "number" ? idle : null;
+      const nextExpressions = expressions ?? {};
+      const nextNeutral = neutral ?? null;
       const PIXI = await loadRuntime(import.meta.env.BASE_URL);
       if (!app) {
         app = new PIXI.Application({
@@ -316,13 +437,25 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
         const loaded = await PIXI.live2d.Live2DModel.from(modelUrl, {
           autoInteract: false,
         });
+        stopMotions();
+        neutralFade = null;
+        declaredExpressionActive = false;
         destroyModel();
         model = loaded;
         loadedUrl = modelUrl;
         loaded.anchor?.set?.(0.5, 0.5);
         loaded.internalModel?.on?.("beforeModelUpdate", applyParams);
         (app as AnyObj).stage.addChild(loaded);
+      } else {
+        // 同じモデルの再表示: 前回の宣言表情・ポーズを持ち越さない
+        resetDeclaredExpression();
+        stopMotions();
+        startNeutralFade();
       }
+      idleIndex = nextIdle;
+      declaredExpressions = nextExpressions;
+      neutralExpression = nextNeutral;
+      idleAttemptAt = 0;
       container.classList.remove("hidden");
       visible = true;
       (app as AnyObj).ticker.start();
@@ -330,9 +463,16 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
   };
 
   return {
-    show(modelUrl: string, idle?: number | null) {
+    show(
+      modelUrl: string,
+      idle?: number | null,
+      expressions?: Record<string, string>,
+      neutral?: string | null,
+    ) {
       // 並行呼び出しで Application が重複生成されないよう直列化する
-      const run = showChain.then(() => showImpl(modelUrl, idle));
+      const run = showChain.then(() =>
+        showImpl(modelUrl, idle, expressions, neutral),
+      );
       showChain = run.catch(() => {});
       return run;
     },
@@ -341,6 +481,10 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
       container.classList.add("hidden");
       // 隠れている間は描画を止める（内蔵GPU対策。既存モーション再生と同じ方針）
       app?.ticker.stop();
+      // モーションが再表示時に再生中のまま残らないよう止める
+      stopMotions();
+      neutralFade = null;
+      resetDeclaredExpression();
       mouth = 0;
       tagMotion = null;
       expression = null;
@@ -350,7 +494,7 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
       gaze.y = 0;
     },
     isVisible: () => visible,
-    playMotion(index: number) {
+    playMotion(index: number, durationMs?: number) {
       if (!model || !visible) return false;
       try {
         // 待機モーション自体は優先度1、それ以外は優先度2（通常）。
@@ -358,7 +502,37 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
         const p = model.motion("", index, index === idleIndex ? 1 : 2) as
           | Promise<unknown>
           | undefined;
-        p?.catch?.(() => {});
+        clearMotionStop();
+        const token = ++motionToken;
+        neutralFade = null;
+        if (durationMs && durationMs > 0 && index !== idleIndex) {
+          // 1周（durationMs）終わったらニュートラルへ戻す。
+          // 初回ロード遅延でタイマーが先行しないよう、モーション開始
+          // （motion() の Promise 解決）から数える。後続モーションが
+          // 始まっていたら token 不一致で何もしない
+          const target = model;
+          const schedule = () => {
+            if (model !== target || !visible || token !== motionToken) return;
+            motionStopTimer = setTimeout(() => {
+              motionStopTimer = null;
+              if (model === target && visible && token === motionToken) {
+                startNeutralFade();
+              }
+            }, durationMs);
+          };
+          if (p && typeof p.then === "function") {
+            p.then(
+              (started) => {
+                if (started !== false) schedule();
+              },
+              () => {},
+            );
+          } else {
+            schedule();
+          }
+        } else {
+          p?.catch?.(() => {});
+        }
         return true;
       } catch {
         return false;
@@ -370,6 +544,29 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
       return true;
     },
     setExpression(id: string | null) {
+      // 宣言の表情ファイル（exp_angry 等）を引くタグはモデル側の表情を
+      // そのまま再生する（ずんだもんの zunda-exp-* / zunda-pose-*）。
+      const declared = id ? declaredExpressions[id] : undefined;
+      if (declared) {
+        expression = null;
+        // 意味タグの上書き値は書かずに捨てる。モデル更新で
+        // モーション＋表情ファイルから再計算されるため、0 を書くと
+        // 表情ファイル側の同パラメータを潰してしまう
+        exprValues.clear();
+        declaredExpressionActive = true;
+        try {
+          const p = model?.expression?.(declared) as
+            | Promise<unknown>
+            | undefined;
+          p?.catch?.(() => {});
+        } catch {
+          // 表情が無いモデルでは何もしない
+        }
+        return;
+      }
+      // 意味タグ／解除時は、宣言のニュートラル表情へ戻すか表情を
+      // リセットしてからパラメータ上書きで顔を作る（表情ファイルの残りを消す）。
+      resetDeclaredExpression();
       expression = id && EXPRESSIONS[id] ? id : null;
     },
     setMouth(value: number) {

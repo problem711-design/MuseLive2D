@@ -72,6 +72,23 @@ def _load_declaration(avatar_dir: Path) -> dict[str, Any] | None:
     data["motions"] = {mid: m for mid, m in motions.items() if _valid_motion(m)}
     fallbacks = data.get("fallbacks")
     data["fallbacks"] = fallbacks if isinstance(fallbacks, dict) else {}
+    # 表情ファイルのタグID→表情名（文字列）または {name, label, description}。
+    # 不正な項目は落とす（タグ辞書の自動取り込み対象はキーだけ）
+    expressions = data.get("expressions")
+    def _valid_expression(v: Any) -> bool:
+        if isinstance(v, str):
+            return bool(v)
+        return isinstance(v, dict) and isinstance(v.get("name"), str) and bool(v["name"])
+    data["expressions"] = (
+        {k: v for k, v in expressions.items()
+         if isinstance(k, str) and k and _valid_expression(v)}
+        if isinstance(expressions, dict)
+        else {}
+    )
+    # ニュートラル表情は expressions 内のキーを指す場合だけ残す
+    neutral = data.get("neutralExpression")
+    if not (isinstance(neutral, str) and neutral in data["expressions"]):
+        data.pop("neutralExpression", None)
     return data
 
 
@@ -92,12 +109,13 @@ def list_avatars() -> list[dict[str, Any]]:
                 "label": decl.get("label", decl["id"]),
                 "motions": sorted(decl["motions"].keys()),
                 "fallbacks": decl["fallbacks"],
+                "expressions": sorted(decl["expressions"].keys()),
             }
         )
     return result
 
 
-_declared_ids_cache: tuple[tuple, list[str]] | None = None
+_declared_ids_cache: tuple[tuple, list[str], list[str]] | None = None
 
 
 def _declarations_stamp() -> tuple:
@@ -116,22 +134,34 @@ def _declarations_stamp() -> tuple:
     return tuple(stamp)
 
 
+def _declared_ids() -> tuple[list[str], list[str]]:
+    global _declared_ids_cache
+    stamp = _declarations_stamp()
+    if _declared_ids_cache is not None and _declared_ids_cache[0] == stamp:
+        return list(_declared_ids_cache[1]), list(_declared_ids_cache[2])
+    motion_ids: set[str] = set()
+    expression_ids: set[str] = set()
+    for avatar in list_avatars():
+        motion_ids.update(avatar.get("motions") or ())
+        expression_ids.update(avatar.get("expressions") or ())
+    motions = sorted(motion_ids)
+    expressions = sorted(expression_ids)
+    _declared_ids_cache = (stamp, motions, expressions)
+    return list(motions), list(expressions)
+
+
 def declared_motion_ids() -> list[str]:
     """全アバター宣言のモーションID一覧（タグ辞書の自動取り込み用）。
 
     text_splitter の extra_motion_ids に渡す。宣言が読めなければ空。
     発話ごとに呼ばれるため、宣言ファイルのmtimeが変わるまでキャッシュする。
     """
-    global _declared_ids_cache
-    stamp = _declarations_stamp()
-    if _declared_ids_cache is not None and _declared_ids_cache[0] == stamp:
-        return list(_declared_ids_cache[1])
-    ids: set[str] = set()
-    for avatar in list_avatars():
-        ids.update(avatar.get("motions") or ())
-    result = sorted(ids)
-    _declared_ids_cache = (stamp, result)
-    return list(result)
+    return _declared_ids()[0]
+
+
+def declared_expression_ids() -> list[str]:
+    """全アバター宣言の表情タグID一覧（zunda-exp-angry 等の自動取り込み用）。"""
+    return _declared_ids()[1]
 
 
 def get_avatar(avatar_id: str) -> tuple[Path, dict[str, Any]] | None:

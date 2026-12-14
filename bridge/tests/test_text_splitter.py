@@ -115,6 +115,20 @@ class DeclaredMotionTagTest(unittest.TestCase):
             [("haru-m12", "十二番です。"), ("haru-m03", "三番です。")],
         )
 
+    def test_declared_expression_ids_parse(self):
+        # ずんだもんの表情ファイル直指定タグ
+        _, chunks = build_utterances(
+            "[zunda-exp-angry]怒りの顔です。[zunda-wave]手を振ります。",
+            extra_motion_ids=["zunda-wave"],
+            extra_expression_ids=["zunda-exp-angry", "zunda-exp-smile"],
+        )
+        self.assertEqual(chunks[0].expression, "zunda-exp-angry")
+        self.assertEqual(chunks[1].motion, "zunda-wave")
+
+    def test_undeclared_expression_id_dropped(self):
+        _, chunks = build_utterances("[zunda-exp-angry]怒りの顔です。")
+        self.assertIsNone(chunks[0].expression)
+
     def test_display_text_has_no_declared_tag(self):
         display, _ = build_utterances(
             "[haru-m12]十二番です。", extra_motion_ids=self.HARU_IDS

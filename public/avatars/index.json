@@ -49,6 +49,35 @@
     "haru-m25",
     "haru-m26"
    ]
+  },
+  {
+   "id": "zundamon",
+   "label": "ずんだもん",
+   "motions": [
+    "zunda-angry",
+    "zunda-laugh",
+    "zunda-laugh2",
+    "zunda-laugh3",
+    "zunda-no",
+    "zunda-no2",
+    "zunda-no3",
+    "zunda-point",
+    "zunda-point2",
+    "zunda-point3",
+    "zunda-think",
+    "zunda-think2",
+    "zunda-think3",
+    "zunda-tremble",
+    "zunda-wave",
+    "zunda-wave2",
+    "zunda-wave3",
+    "zunda-yes",
+    "zunda-face-laugh",
+    "zunda-face-sad",
+    "zunda-face-shy",
+    "zunda-face-surprise",
+    "zunda-face-talk"
+   ]
   }
  ]
 }

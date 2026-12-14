@@ -1,0 +1,241 @@
+# 共有契約（PC ↔ スマホ ↔ Muse）
+
+MuseLive2D（PCビューア＋ブリッジ）と MuseVoiceBridge（Android）の
+共有約束事の正本。**正本は MuseLive2D 側のこのファイルと `contract.json`**。
+MuseVoiceBridge 側には同一内容のコピーを置く。
+
+## 更新手順
+
+契約に触れる変更（APIパス・SSEイベント・ペイロードキー・タグ辞書・
+アバター宣言形式・認証境界）をしたら、**同じ作業で両リポジトリの
+`CONTRACT.md` と `contract.json` を両方更新**し、両側の契約テストを
+通してからコミットする。片側だけの更新は禁止（コピーがずれたら
+レビューで弾く。機械チェックは各リポジトリ内のみで、リポジトリ間の
+同一性はこの手順で守る）。
+
+- PC側テスト: `cd bridge && python3 -m unittest discover -s tests`
+  （`test_contract.py` がルート・イベント・タグ・宣言と契約の一致を見る）
+- スマホ側テスト: `./gradlew testDebugUnitTest`
+  （`ContractTest` が呼び出しパス・SSE処理・契約コピーの一致を見る）
+
+## 通信面（サーフェス）と認証境界
+
+ブリッジは3つの FastAPI アプリを別ポートで立てる。トークンは面ごとに別で、
+ある面のトークンは他の面では通らない。
+
+| 面 | ポート | クライアント | 認証 |
+|---|---|---|---|
+| local | 8765 | PCビューア | localhost のみ＋`local_token`（`/api/local-auth` で配布、Host検証あり。health/wav は localhost のみでトークン不要） |
+| muse | 8766 | Muse VM | `muse_token`＋localhost/Tailscale IP（`allowed_muse_ips` 設定時はその範囲） |
+| phone | 8767 | Android／スマホWebView | `phone_token`（Bearer、一部GETは `?token=` 可）。GET系の一部は派生Cookieでも可 |
+
+派生Cookie `muse_avatar_session` は `phone_token` から導出した用途限定値で、
+生トークンは入れない。WebViewのサブリソース（ビューア資産・WAV・SSE・
+アバター取得）にヘッダを付けられないためのもので、**GET系のみ**許可する。
+状態を変えるPOST（voice/route/jiritsu/talk/stop/avatar/approval応答/
+playback_started/heartbeat）は常に `phone_token` 本体が要る。
+`/avatar/...` への初回アクセス（Bearer付き）でCookieが発行される。
+
+## APIルート
+
+
+### local（8765）
+
+| メソッド | パス | 認証 |
+|---|---|---|
+| GET | `/api/health` | localhost |
+| GET | `/api/local-auth` | localhost+host |
+| GET | `/api/channels` | local_token |
+| GET | `/api/voice` | local_token |
+| POST | `/api/voice` | local_token |
+| GET | `/api/route` | local_token |
+| POST | `/api/route` | local_token |
+| GET | `/api/jiritsu` | local_token |
+| POST | `/api/jiritsu` | local_token |
+| POST | `/api/talk` | local_token |
+| POST | `/api/stop` | local_token |
+| POST | `/api/shutdown` | local_token |
+| GET | `/api/events` | local_token |
+| GET | `/api/wav/{filename}` | localhost |
+| GET | `/api/avatars` | local_token |
+| POST | `/api/avatar` | local_token |
+| GET | `/api/avatars/{avatar_id}` | local_token |
+| GET | `/api/avatars/{avatar_id}/files/{rel_path:path}` | local_token |
+
+### muse（8766）
+
+| メソッド | パス | 認証 |
+|---|---|---|
+| POST | `/api/speak` | muse_token |
+| GET | `/api/voice` | muse_token |
+| POST | `/api/voice` | muse_token |
+| POST | `/api/voice/register` | muse_token |
+| DELETE | `/api/voice/{preset_id}` | muse_token |
+| POST | `/api/approval` | muse_token |
+| GET | `/api/approval/{approval_id}` | muse_token |
+
+### phone（8767）
+
+| メソッド | パス | 認証 |
+|---|---|---|
+| GET | `/api/health` | phone_token |
+| POST | `/api/heartbeat` | phone_token |
+| POST | `/api/playback_started` | phone_token |
+| GET | `/api/events` | phone_token_or_cookie |
+| GET | `/api/wav/{filename}` | phone_token_or_cookie |
+| GET | `/api/voice` | phone_token_or_cookie |
+| POST | `/api/voice` | phone_token |
+| GET | `/api/route` | phone_token_or_cookie |
+| POST | `/api/route` | phone_token |
+| GET | `/api/jiritsu` | phone_token_or_cookie |
+| POST | `/api/jiritsu` | phone_token |
+| GET | `/api/channels` | phone_token_or_cookie |
+| POST | `/api/talk` | phone_token |
+| POST | `/api/stop` | phone_token |
+| POST | `/api/approval/{approval_id}/respond` | phone_token |
+| GET | `/api/avatars` | phone_token_or_cookie |
+| POST | `/api/avatar` | phone_token |
+| GET | `/api/avatars/{avatar_id}` | phone_token_or_cookie |
+| GET | `/api/avatars/{avatar_id}/files/{rel_path:path}` | phone_token_or_cookie |
+| GET | `/avatar/{asset_path:path}` | phone_token_or_cookie |
+
+主なリクエスト/レスポンス:
+
+- `POST /api/speak`（muse）: `{text, turn_id?, expression?, motion?, handL?, handR?, pose?}`
+  → `{ok, chunks}`。`turn_id` 重複は `{ok, deduped:true}`。
+- `POST /api/talk`（local/phone）: `{text, channel?, turn_id?}` → `{ok, chunks, reply}`。
+  phone側は config の `allow_phone_talk` が無効だと403。
+- `GET /api/voice` → `{current, presets:[{id,label,role?}], role}`。
+  phone面では role を `{id,version,label}` に絞る（tone等は渡さない）。
+  `POST /api/voice` は `{preset}` → `{ok, current, presets, role}`＋`voice_changed` 配信。
+- `POST /api/voice/register`（museのみ）: `{id,label,wav_base64,role?}`。
+  id は `^[a-z0-9-]{1,32}$`、WAV 1〜30秒・10MBまで、内蔵プリセット上書き不可（409）。
+  `DELETE /api/voice/{preset_id}`（museのみ）: 内蔵・使用中は削除不可。
+- `GET /api/avatars` → `{current, avatars:[{id,label,motions:[id...],fallbacks}]}`。
+  `POST /api/avatar` は `{avatar}` → `{ok, current, avatars}`＋`avatar_changed` 配信。
+  未知IDは404。
+- `GET /api/avatars/{id}` → ダウンロード用マニフェスト
+  `{id,label,motions,fallbacks,declaration,files:[{path,size,sha256}],total_size}`。
+  スマホは全ファイルのサイズとSHA-256を照合してから追加する。
+  `GET /api/avatars/{id}/files/{path}` がファイル本体（トラバーサル防止あり）。
+- `POST /api/approval`（muse）: `{title,detail?,level?}`（level は L1/L2/L3、既定L1）
+  → `{ok,id,title,detail,level,code,expires_at,status:"pending"}`＋`approval_request` 配信。
+  `GET /api/approval/{id}`（muse）→ `{id,title,detail,level,expires_at,status}`（codeは含まない）。
+  `POST /api/approval/{id}/respond`（phone）: `{decision,code?,via?}` → `{id,status,level,via}`。
+  L3は音声応答不可（サーバ側でも403）。期限切れ410、確定済み409。
+- `POST /api/playback_started`（phone）: `{seq}`（正の整数必須、他は400）
+  → `playback_started` 配信。WebViewビューアの口パク同期用。
+- `POST /api/heartbeat`（phone）: 本文任意 `{muted?,playing?}` → routeスナップショット＋`jiritsu`。
+- `GET /api/route` → `{override,target,pc_online,phone_online,phone_muted,phone_playing}`。
+  `POST /api/route` は `{mode: auto|pc|phone|mute}`。
+- `GET/POST /api/jiritsu` → 自立モード状態（下記イベントと同形。POST応答は `ok` 付き）。
+- `GET /api/channels` → `{default, channels:[{id,label,tts_mode}]}`。
+- `GET /api/events` → SSE（下記）。local は `client=pc`、phone は `client=phone`、
+  スマホWebView内ビューアは `client=avatar`（presenceを乱さない）。
+- `GET /avatar/{path}`（phone）: dist のビューア資産配信。`?embed=phone` で
+  スマホ埋め込み表示。ダウンロード済みアバター素材はスマホ側が
+  `/avatar/avatars/...` をローカルファイルで横取りして再生する
+  （ビューア本体・SSE・音声はブリッジ経由のまま）。
+
+## SSEイベント
+
+接続直後に `status`→`route_changed`→`voice_changed`→`jiritsu_changed`→
+`avatar_changed` の現在状態が順に送られ、以降は変化のたびに配信される。
+15秒ごとに `: keepalive` コメント行。未知イベントは受信側で無視してよい
+（前方互換のため、イベント追加は破壊的変更ではない。ただし契約と
+両側テストへの登録は必須）。
+
+| イベント | ペイロードキー | 備考 |
+|---|---|---|
+| `status` | state | state: idle/thinking/speaking |
+| `subtitle` | turn_id, role, text, channel? | role: user/muse/system。channel は talk 経由の muse 行のみ |
+| `speak` | seq, wav_url, text, speech_text, expression, motion, handL, handR, pose, target, expires_at, playback_speed | target: pc/phone/none。none の時は wav_url=null |
+| `stop` | generation | generation が進む。古い seq は捨てる |
+| `error` | message | 表示用メッセージ |
+| `route_changed` | override, target, pc_online, phone_online, phone_muted, phone_playing | override: auto/pc/phone/mute、target: pc/phone/none |
+| `voice_changed` | current, presets, role | phone購読者には role を id/version/label に絞る |
+| `jiritsu_changed` | enabled, interval_min, min_interval_min, max_interval_min, hourly_cap, fires_last_hour, consecutive_failures, in_flight, next_due_in_sec, next_due_blocked_reason | next_due_in_sec は抑制中 null |
+| `avatar_changed` | current, avatars | avatars[].motions はID一覧、fallbacks 付き |
+| `approval_request` | id, title, detail, level, code, expires_at, status | code を含む（下記注意） |
+| `approval_resolved` | id, status, level, via | status は確定結果 |
+| `playback_started` | seq | スマホ実再生開始。口パク同期用 |
+
+スマホネイティブが処理するイベント: status / subtitle / route_changed /
+voice_changed / jiritsu_changed / stop / speak / approval_request /
+approval_resolved / error。
+`avatar_changed` と `playback_started` は WebView内ビューア向けで、
+ネイティブは意図的に無視する（既知の差異: PC側でアバターを切り替えても
+スマホの選択表示は追従しない）。
+
+注意: `approval_request` は全購読者に配信されるため、承認コードは
+PCビューア（localhost）にも届く。PC側は表示しないが、境界としては
+「コードは muse と phone と localhost の範囲」と理解すること。
+
+## タグ辞書
+
+発話テキスト中の `[tag]` はブリッジ（text_splitter）が解釈し、
+タグ位置で文を分割して各チャンクに付ける。複合タグ `[smile:nod]`、
+キー指定 `[motion=wave]` `[expr=smile]` `[pose=crossed]` `[handL=peace]`
+も可。未知タグは本文から除去されるだけ（エラーにしない）。
+
+- 表情: smile / laugh / angry / sad / surprised / nervous / relieved / shy / normal
+- 頭モーション: nod→Nod / shake→Shake / tilt→Tilt / flinch→Flinch / bounce→Bounce / droop→Droop
+- 腕モーションプリセット（共通語彙）: peace-chest / point-front / thumbs-up /
+  thinking / clasped / guts / wave / double-peace / salute / stretch
+- 手: point / fist / peace / open / normal（無指定側は右手、normal は両手）
+- ポーズ: crossed / hips / normal
+- 宣言モーションID: 全 `avatar.json` の `motions` キーを自動取り込みする
+  （例 `[haru-m12]`）。タグ側は小文字化して引き、送る値は宣言表記のまま。
+  アバター追加時の辞書登録作業は不要。固定プリセット一覧は宣言が
+  読めない場合のフォールバック。
+- 宣言表情ID: 全 `avatar.json` の `expressions` キーも同様に自動取り込み
+  する（例 `[zunda-exp-angry]`、`[zunda-pose-cross]`）。
+
+解決規則（ビューア／スマホ共通）: 現在アバターの宣言にモーションがあれば
+それを再生し、無ければ `fallbacks` を辿り、代替も無ければ何も再生しない
+（エラーにしない）。表情タグ単独の文では宣言 `expressionMotions` の
+割り当てがあればモーションごと再生する（Cubism向け）。
+
+## アバター宣言
+
+`public/avatars/index.json`: `{schema:1, avatars:[{id,label,motions:[id...]}]}`。
+index の motions は宣言の motions キーと一致させる（契約テストで検査）。
+
+`public/avatars/<id>/avatar.json`:
+
+- 必須: `schema`（1）/ `id`（`^[a-z0-9][a-z0-9-]{0,31}$`、ディレクトリ名と一致）/
+  `label` / `stage:{width,height}` / `motions`
+- 任意: `kind`（省略時は差分フレーム方式、`"cubism"` は .moc3 モデル）/
+  `model`（cubism時の model3.json 相対パス）/ `idleMotion`（motions のキー。
+  省略時は `idle` / `*-idle` を探す）/ `base` / `baseNoArms` /
+  `fallbacks`（共通語彙→近似モーション）/ `expressionMotions`（表情ID→モーションID）/
+  `expressions`（表情ファイル宣言。下記）
+- `motions.<id>`: `label`（チップ表示はこれだけ）/ `description`（対応表。
+  UIには出さない）/ 差分方式は `frames:[{file,x,y,w,h}]`＋`frameMs`/`holdMs`、
+  cubism方式は `cubismIndex`（model3.json 内通し番号、0以上の整数）＋
+  任意で `durationMs`（1周の長さ。待機モーションが無いモデルで、経過後に
+  ニュートラルへフェード復帰するため）
+- `expressions.<id>`: `name`（model3.json 内の表情名）/ `label`（チップ
+  表示）/ `description`（対応表。UIには出さない）。表情ファイルは同時に
+  1つだけ適用され、顔＋ポーズの重ねは不可。解除は「通常」（リセット）。
+  タグIDは宣言モーションIDと同様に自動取り込みされる
+- 再生可能判定（ブリッジ・ビューア・スマホ共通）: `cubismIndex` が0以上の
+  整数、または `frames` が非空で全要素に `file` 文字列があること。
+  不正なモーションは宣言から落としてフォールバックに回す。
+- `fallbacks` / `expressionMotions` の行き先と `idleMotion` は宣言内の
+  モーションを指すこと（契約テストで検査）。
+- 未実装（main時点）: `cubismGroup`。入れる時はこの契約と両側テストを
+  先に更新する。
+
+素材はブリッジ経由でのみスマホへ渡る（GitHubから直接引かない）。
+公式サンプル素材はリポジトリに入れずローカル配置（詳細は AVATARS.md）。
+
+## 既知の差異・注意（2026-12-15 時点）
+
+- スマホネイティブは `avatar_changed` を無視する（PC切替に追従しない）。
+- `GET /api/avatars` の一覧には `kind` / `idleMotion` / `expressionMotions`
+  を含めない。スマホが持つのは motions と fallbacks のみで、宣言全文は
+  マニフェストの `declaration` とダウンロード済み `avatar.json` で得る。
+- `speak` の target=none 時は seq を進めず `seq+1` を送るため、直後の
+  実再生チャンクと seq が重なり得る。受信側は target で判別すること。
+- 承認コードは全SSE購読者に届く（上記注意）。

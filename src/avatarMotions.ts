@@ -21,7 +21,16 @@ interface MotionDecl {
   holdMs?: number;
   /** kind="cubism" のアバター用: model3.json 内モーションの通し番号 */
   cubismIndex?: number;
+  /** ループ仕様モーションを1周で止めるための長さ（ms）。
+   * ずんだもんのように待機モーションが無く全モーションがループする
+   * モデルで宣言する。省略時は止めない（ハルの待機復帰方式） */
+  durationMs?: number;
 }
+/** 表情ファイル宣言: タグID→model3.json の表情名。
+ * 文字列（名前だけ）か {name, label, description} のどちらでもよい */
+type ExpressionDecl =
+  | string
+  | { name: string; label?: string; description?: string };
 interface AvatarDecl {
   id: string;
   label: string;
@@ -41,6 +50,12 @@ interface AvatarDecl {
    * Cubism モデルは表情とモーションがセットのため、強い表情だけ
    * モーションごと再生する。宣言に無い表情は顔だけ変える */
   expressionMotions?: Record<string, string>;
+  /** 表情ファイルを持つ Cubism モデル用: タグID→表情名。
+   * 例: ずんだもんの zunda-exp-angry → exp_angry。
+   * チップにも動作名ラベルで並び、タグでも引ける */
+  expressions?: Record<string, ExpressionDecl>;
+  /** 表情解除時に戻す expressions のキー（省略時は表情リセット） */
+  neutralExpression?: string;
 }
 interface AvatarIndex {
   avatars: { id: string; label: string; motions: string[] }[];
@@ -227,8 +242,11 @@ export async function initAvatarMotions(
     const resolved = resolve(motionId);
     if (!resolved || !decl) return false;
     if (decl.kind === "cubism") {
-      const idx = decl.motions[resolved].cubismIndex;
-      return typeof idx === "number" ? (getCubism()?.playMotion(idx) ?? false) : false;
+      const motion = decl.motions[resolved];
+      const idx = motion.cubismIndex;
+      return typeof idx === "number"
+        ? (getCubism()?.playMotion(idx, motion.durationMs) ?? false)
+        : false;
     }
     if (!overlay || !baseImg || !frameA || !frameB || !decl.baseNoArms) return false;
     const motion = decl.motions[resolved];
@@ -337,6 +355,18 @@ export async function initAvatarMotions(
       btn.addEventListener("click", () => void play(id));
       chipsEl.appendChild(btn);
     }
+    // 表情ファイルもチップに並べる（ずんだもんの表情・ポーズ）。
+    // クリックでその表情を適用する。解除は表情ボタンの「通常」から。
+    for (const [id, expr] of Object.entries(d.expressions ?? {})) {
+      const label = typeof expr === "string" ? id : (expr.label ?? id);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.disabled = !enabled;
+      btn.textContent = label;
+      btn.title = label;
+      btn.addEventListener("click", () => getCubism()?.setExpression(id));
+      chipsEl.appendChild(btn);
+    }
   };
 
   async function loadAvatar(avatarId: string) {
@@ -379,9 +409,17 @@ export async function initAvatarMotions(
             (id) => id === "idle" || id.endsWith("-idle"),
           );
         const idleIdx = idleId ? loaded.motions[idleId]?.cubismIndex : undefined;
+        // 表情宣言をタグID→表情名へ正規化して渡す
+        const expressions: Record<string, string> = {};
+        for (const [id, expr] of Object.entries(loaded.expressions ?? {})) {
+          const name = typeof expr === "string" ? expr : expr?.name;
+          if (typeof name === "string" && name) expressions[id] = name;
+        }
         await ctl.show(
           `${baseUrl}avatars/${loaded.id}/${loaded.model}`,
           typeof idleIdx === "number" ? idleIdx : null,
+          expressions,
+          loaded.neutralExpression ?? null,
         );
       } catch (e) {
         onStatus?.(

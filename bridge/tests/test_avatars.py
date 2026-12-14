@@ -61,6 +61,28 @@ class LoadDeclarationTest(unittest.TestCase):
             self.assertEqual(avatars.resolve_motion(decl, "thinking"), "haru-m03")
             self.assertIsNone(avatars.resolve_motion(decl, "peace-chest"))
 
+    def test_expressions_validated(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self._write_decl(Path(td), {
+                "id": "zundamon",
+                "kind": "cubism",
+                "motions": {"zunda-wave": {"label": "手を振る", "cubismIndex": 14}},
+                "expressions": {
+                    "zunda-exp-angry": {"name": "exp_angry", "label": "表情・怒り"},
+                    "zunda-exp-smile": "exp_smile",
+                    "bad-empty": {"label": "x"},
+                    "bad-type": 3,
+                },
+                "neutralExpression": "missing",
+            })
+            decl = avatars._load_declaration(d)
+            self.assertIsNotNone(decl)
+            self.assertEqual(
+                sorted(decl["expressions"].keys()),
+                ["zunda-exp-angry", "zunda-exp-smile"],
+            )
+            self.assertNotIn("neutralExpression", decl)
+
     def test_frame_motions_still_kept(self):
         with tempfile.TemporaryDirectory() as td:
             d = self._write_decl(Path(td), {
@@ -91,6 +113,23 @@ class DeclaredMotionIdsTest(unittest.TestCase):
         try:
             self.assertEqual(
                 avatars.declared_motion_ids(), ["haru-m01", "haru-m12", "wave"]
+            )
+        finally:
+            avatars.list_avatars = orig
+
+    def test_declared_expression_ids_union(self):
+        decls = [
+            {"id": "a", "label": "A", "motions": [], "fallbacks": {},
+             "expressions": ["zunda-exp-angry", "zunda-exp-smile"]},
+            {"id": "b", "label": "B", "motions": [], "fallbacks": {},
+             "expressions": ["zunda-exp-smile", "zunda-pose-cross"]},
+        ]
+        orig = avatars.list_avatars
+        avatars.list_avatars = lambda: decls
+        try:
+            self.assertEqual(
+                avatars.declared_expression_ids(),
+                ["zunda-exp-angry", "zunda-exp-smile", "zunda-pose-cross"],
             )
         finally:
             avatars.list_avatars = orig

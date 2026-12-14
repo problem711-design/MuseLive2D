@@ -9,6 +9,9 @@
 トークンは初回起動時に `bridge/secrets.json` へ自動生成されます。
 前提環境: Node.js / uv / WSL2（musegadget）/ MioTTS / Tailscale。
 
+
+PC↔スマホ↔Muse の共有約束事（API・SSE・タグ辞書・アバター宣言・認証境界）は [CONTRACT.md](CONTRACT.md) が正本（機械可読版 `contract.json`）。契約に触れる変更は MuseVoiceBridge 側のコピーも同時に更新すること。
+
 ## ボイスとロール（全チャット共通）
 
 ロール（キャラ・口調）はチャット別ではなく**ボイス別**に決まる

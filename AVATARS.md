@@ -146,3 +146,45 @@ Cubism モデルは表情とモーションがセットで作られているた�
   （`smile` / `relieved` / `nervous`）は割り当てず顔だけ変える。
 
 番号指定（`[haru-m12]` 等）は従来通りそのまま使える。
+
+### ずんだもんの配置手順
+
+ずんだもん（Cubism 5.0、moc3 ver5）は公式 CDN の Cubism Core 5.1.0 で
+そのまま読める（Core のローカル配置は不要）。素材は再配布を避けるため
+リポジトリに入れていない（`public/avatars/zundamon/runtime/` は
+gitignore 済み）。使う場合は公式ページからダウンロードし、ZIP 内の
+`runtime/` フォルダの中身をそのまま
+`public/avatars/zundamon/runtime/` へ置く。配置後は
+`update-and-build.bat` で再ビルドすると dist へ入り、スマホへも
+ブリッジ経由でダウンロードできる（自分の端末への配信のみ）。
+素材が無い状態でずんだもんを選ぶと、読み込み失敗として
+現在のアバターを維持する。
+
+ライセンス: ずんだもんは社外ライセンスキャラクターで、
+「東北ずん子・ずんだもんプロジェクト キャラクター利用の手引き」
+（https://zunko.jp/guideline.html）が適用される。非商用は事前申請なしで
+利用でき、東北6県の企業・個人事業主・クリエイターは商用も無料。
+イメージを損なう利用・政治・宗教まわりは禁止。素材そのものの
+再配布はしない（上記のローカル配置方式）。
+
+モーション23本（全身18＋顔5）は名前付きで、宣言
+`public/avatars/zundamon/avatar.json` に動作名ラベルと説明を登録済み
+（`zunda-wave` / `zunda-think` 等のタグで引ける。宣言IDはブリッジが
+タグ辞書へ自動取り込みする）。待機モーションが無く、素材上は
+全モーションがループ仕様のため、宣言の `durationMs`（1周の長さ）を
+過ぎたらパラメータをデフォルト値へフェードさせてニュートラルへ戻す。
+
+表情ファイル32種（表情19＋ポーズ13）も宣言の `expressions` に
+タグID→表情名で登録済み（`zunda-exp-angry` / `zunda-pose-cross` 等）。
+チップにも動作名ラベルで並び、クリックで適用できる。解除は
+表情ボタンの「通常」から（ニュートラル表情ファイルが無いため
+表情リセットで戻す）。表情ファイルは1つだけ適用される仕様のため、
+顔の表情とポーズは同時には重ねられない。
+
+意味タグの割り当て: `fallbacks` は
+`thinking→zunda-think`、`point-front→zunda-point`、`wave→zunda-wave2`、
+`thumbs-up→zunda-yes`、`guts→zunda-wave3`、`stretch→zunda-wave`、
+`salute→zunda-point3`（ピース系・手を組むは等価物が無く無割り当て）。
+`expressionMotions` は `laugh→zunda-laugh`、`angry→zunda-angry`、
+`sad→zunda-face-sad`、`surprised→zunda-face-surprise`、
+`shy→zunda-face-shy`。`smile` / `relieved` / `nervous` は顔だけ変える。

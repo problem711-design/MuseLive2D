@@ -1,0 +1,329 @@
+{
+ "schema": 1,
+ "id": "zundamon",
+ "label": "ずんだもん",
+ "kind": "cubism",
+ "model": "runtime/zundamon.model3.json",
+ "stage": {
+  "width": 1000,
+  "height": 1000
+ },
+ "motions": {
+  "zunda-angry": {
+   "label": "怒る",
+   "cubismIndex": 0,
+   "durationMs": 3167,
+   "description": "腰に手で怒る全身モーション（mtnBody_angry、3.2秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-laugh": {
+   "label": "笑う",
+   "cubismIndex": 1,
+   "durationMs": 4167,
+   "description": "口元に手を当てて笑う全身モーション（mtnBody_laugh、4.2秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-laugh2": {
+   "label": "笑う2",
+   "cubismIndex": 2,
+   "durationMs": 8167,
+   "description": "大きく笑う全身モーション（長め）（mtnBody_laugh2、8.2秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-laugh3": {
+   "label": "笑う3",
+   "cubismIndex": 3,
+   "durationMs": 4583,
+   "description": "腰に手で笑う全身モーション（mtnBody_laugh3、4.6秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-no": {
+   "label": "否定",
+   "cubismIndex": 4,
+   "durationMs": 2583,
+   "description": "チョップを振って否定するモーション（mtnBody_no、2.6秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-no2": {
+   "label": "否定2",
+   "cubismIndex": 5,
+   "durationMs": 4750,
+   "description": "首を振って否定するモーション（mtnBody_no2、4.8秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-no3": {
+   "label": "否定3",
+   "cubismIndex": 6,
+   "durationMs": 3500,
+   "description": "小さく首を振って否定するモーション（mtnBody_no3、3.5秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-point": {
+   "label": "指さし",
+   "cubismIndex": 7,
+   "durationMs": 3000,
+   "description": "指さしポーズの全身モーション（mtnBody_point、3.0秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-point2": {
+   "label": "指さし2",
+   "cubismIndex": 8,
+   "durationMs": 3000,
+   "description": "指さしポーズの全身モーション2（mtnBody_point2、3.0秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-point3": {
+   "label": "指さし3",
+   "cubismIndex": 9,
+   "durationMs": 2833,
+   "description": "腕を上げて指さす全身モーション（mtnBody_point3、2.8秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-think": {
+   "label": "考える",
+   "cubismIndex": 10,
+   "durationMs": 4833,
+   "description": "考え込む全身モーション（mtnBody_think、4.8秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-think2": {
+   "label": "考える2",
+   "cubismIndex": 11,
+   "durationMs": 4167,
+   "description": "腕組みで考える全身モーション（mtnBody_think2、4.2秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-think3": {
+   "label": "考える3",
+   "cubismIndex": 12,
+   "durationMs": 5000,
+   "description": "首をかしげて考える全身モーション（mtnBody_think3、5.0秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-tremble": {
+   "label": "震える",
+   "cubismIndex": 13,
+   "durationMs": 4417,
+   "description": "小刻みに震えるモーション（mtnBody_tremble、4.4秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-wave": {
+   "label": "手を振る",
+   "cubismIndex": 14,
+   "durationMs": 4500,
+   "description": "両腕を振るモーション（mtnBody_wave、4.5秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-wave2": {
+   "label": "手を振る2",
+   "cubismIndex": 15,
+   "durationMs": 6000,
+   "description": "片腕を振るモーション（長め）（mtnBody_wave2、6.0秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-wave3": {
+   "label": "手を振る3",
+   "cubismIndex": 16,
+   "durationMs": 5833,
+   "description": "両腕を振ってはしゃぐモーション（mtnBody_wave3、5.8秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-yes": {
+   "label": "肯定・頷き",
+   "cubismIndex": 17,
+   "durationMs": 3650,
+   "description": "頷いて肯定するモーション（mtnBody_yes、3.6秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-face-laugh": {
+   "label": "顔・笑う",
+   "cubismIndex": 18,
+   "durationMs": 2333,
+   "description": "笑顔の顔モーション（mtnFace_laugh、2.3秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-face-sad": {
+   "label": "顔・悲しい",
+   "cubismIndex": 19,
+   "durationMs": 3500,
+   "description": "悲しい顔モーション（mtnFace_sad、3.5秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-face-shy": {
+   "label": "顔・照れ",
+   "cubismIndex": 20,
+   "durationMs": 4167,
+   "description": "照れた顔モーション（mtnFace_shy、4.2秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-face-surprise": {
+   "label": "顔・驚く",
+   "cubismIndex": 21,
+   "durationMs": 3500,
+   "description": "驚いた顔モーション（mtnFace_surprise、3.5秒、素材はループ仕様のため1周で停止）"
+  },
+  "zunda-face-talk": {
+   "label": "顔・喋る",
+   "cubismIndex": 22,
+   "durationMs": 6583,
+   "description": "喋る口の顔モーション（mtnFace_talk、6.6秒、素材はループ仕様のため1周で停止）"
+  }
+ },
+ "expressions": {
+  "zunda-exp-01": {
+   "name": "exp_01",
+   "label": "表情1・汗涙",
+   "description": "汗・涙・青ざめ、両手口元"
+  },
+  "zunda-exp-02": {
+   "name": "exp_02",
+   "label": "表情2・威嚇",
+   "description": "変顔＞＜、両腕上げ"
+  },
+  "zunda-exp-03": {
+   "name": "exp_03",
+   "label": "表情3・照れ汗",
+   "description": "照れ・汗、目UU"
+  },
+  "zunda-exp-04": {
+   "name": "exp_04",
+   "label": "表情4・考え汗",
+   "description": "顎に手、汗、枝豆萎え"
+  },
+  "zunda-exp-05": {
+   "name": "exp_05",
+   "label": "表情5・頬ぷく",
+   "description": "頬ぷく、片腕横"
+  },
+  "zunda-exp-angry": {
+   "name": "exp_angry",
+   "label": "表情・怒り",
+   "description": "頬ぷく、枝豆立ち"
+  },
+  "zunda-exp-angry2": {
+   "name": "exp_angry2",
+   "label": "表情・怒り2",
+   "description": "青ざめ、口開け"
+  },
+  "zunda-exp-angry3": {
+   "name": "exp_angry3",
+   "label": "表情・怒り3",
+   "description": "目つむり、口開け"
+  },
+  "zunda-exp-laugh": {
+   "name": "exp_laugh",
+   "label": "表情・笑い",
+   "description": "目^^、枝豆立ち"
+  },
+  "zunda-exp-laugh2": {
+   "name": "exp_laugh2",
+   "label": "表情・笑い2",
+   "description": "変顔＞＜で笑う"
+  },
+  "zunda-exp-sad": {
+   "name": "exp_sad",
+   "label": "表情・悲しい",
+   "description": "涙、枝豆折れ"
+  },
+  "zunda-exp-sad2": {
+   "name": "exp_sad2",
+   "label": "表情・悲しい2",
+   "description": "顔の影、目〇〇"
+  },
+  "zunda-exp-sad3": {
+   "name": "exp_sad3",
+   "label": "表情・悲しい3",
+   "description": "枝豆萎え、首かしげ"
+  },
+  "zunda-exp-shy": {
+   "name": "exp_shy",
+   "label": "表情・照れ",
+   "description": "ハート・照れ、枝豆折れ"
+  },
+  "zunda-exp-shy2": {
+   "name": "exp_shy2",
+   "label": "表情・照れ2",
+   "description": "視線そらし、照れ"
+  },
+  "zunda-exp-sleep": {
+   "name": "exp_sleep",
+   "label": "表情・眠い",
+   "description": "目UU、首かしげ"
+  },
+  "zunda-exp-smile": {
+   "name": "exp_smile",
+   "label": "表情・微笑み",
+   "description": "口角上げ、首かしげ"
+  },
+  "zunda-exp-surprise": {
+   "name": "exp_surprise",
+   "label": "表情・驚き",
+   "description": "汗、枝豆立ち"
+  },
+  "zunda-exp-surprise2": {
+   "name": "exp_surprise2",
+   "label": "表情・驚き2",
+   "description": "目〇〇、枝豆折れ"
+  },
+  "zunda-pose-chop": {
+   "name": "pose_chop",
+   "label": "ポーズ・チョップ",
+   "description": "右腕チョップ"
+  },
+  "zunda-pose-cross": {
+   "name": "pose_cross",
+   "label": "ポーズ・腕組み",
+   "description": "腕組み"
+  },
+  "zunda-pose-jaw": {
+   "name": "pose_Jaw",
+   "label": "ポーズ・顎に手",
+   "description": "左腕を顎に"
+  },
+  "zunda-pose-middle": {
+   "name": "pose_Middle",
+   "label": "ポーズ・両腕横",
+   "description": "両腕を横に"
+  },
+  "zunda-pose-middle2": {
+   "name": "pose_Middle2",
+   "label": "ポーズ・右腕横",
+   "description": "右腕を横に"
+  },
+  "zunda-pose-middle3": {
+   "name": "pose_Middle3",
+   "label": "ポーズ・右腕横・左腰",
+   "description": "右腕横、左手腰"
+  },
+  "zunda-pose-mouth": {
+   "name": "pose_mouth",
+   "label": "ポーズ・両手口元",
+   "description": "両手を口元に"
+  },
+  "zunda-pose-mouth2": {
+   "name": "pose_mouth2",
+   "label": "ポーズ・右手口元",
+   "description": "右手を口元に"
+  },
+  "zunda-pose-upper": {
+   "name": "pose_Upper",
+   "label": "ポーズ・両腕上",
+   "description": "両腕を上に"
+  },
+  "zunda-pose-upper2": {
+   "name": "pose_Upper2",
+   "label": "ポーズ・右腕上",
+   "description": "右腕を上に"
+  },
+  "zunda-pose-upper3": {
+   "name": "pose_Upper3",
+   "label": "ポーズ・右腕上・左腰",
+   "description": "右腕上、左手腰"
+  },
+  "zunda-pose-waist": {
+   "name": "pose_Waist",
+   "label": "ポーズ・両手腰",
+   "description": "両手を腰に"
+  },
+  "zunda-pose-waist2": {
+   "name": "pose_Waist2",
+   "label": "ポーズ・左手腰",
+   "description": "左手を腰に"
+  }
+ },
+ "fallbacks": {
+  "thinking": "zunda-think",
+  "point-front": "zunda-point",
+  "wave": "zunda-wave2",
+  "thumbs-up": "zunda-yes",
+  "guts": "zunda-wave3",
+  "stretch": "zunda-wave",
+  "salute": "zunda-point3"
+ },
+ "expressionMotions": {
+  "laugh": "zunda-laugh",
+  "angry": "zunda-angry",
+  "sad": "zunda-face-sad",
+  "surprised": "zunda-face-surprise",
+  "shy": "zunda-face-shy"
+ }
+}

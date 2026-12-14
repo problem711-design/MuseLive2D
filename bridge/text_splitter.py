@@ -111,11 +111,35 @@ def _motion_map(extra_motion_ids=None) -> dict[str, str]:
     return merged
 
 
+def _expression_map(extra_expression_ids=None) -> dict[str, str]:
+    """固定の表情辞書に、avatar.json 宣言由来の表情タグIDを足した辞書。
+
+    ずんだもんの zunda-exp-angry 等、表情ファイル直指定タグ用。
+    不正なIDと既存キーの上書きはしない。
+    """
+    if not extra_expression_ids:
+        return EXPRESSION_MAP
+    merged = dict(EXPRESSION_MAP)
+    for eid in extra_expression_ids:
+        if isinstance(eid, str):
+            original = eid.strip()
+            if MOTION_ID_RE.fullmatch(original):
+                merged.setdefault(original.lower(), original)
+    return merged
+
+
 def parse_tags(
-    raw: str, extra_motion_ids=None, *, motion_map=None
+    raw: str,
+    extra_motion_ids=None,
+    extra_expression_ids=None,
+    *,
+    motion_map=None,
+    expression_map=None,
 ) -> tuple[dict[str, str | None], str]:
     if motion_map is None:
         motion_map = _motion_map(extra_motion_ids)
+    if expression_map is None:
+        expression_map = _expression_map(extra_expression_ids)
     extracted: dict[str, str | None] = {
         "expression": None,
         "motion": None,
@@ -132,8 +156,8 @@ def parse_tags(
             low = tok.lower()
             if "=" in low:
                 k, v = low.split("=", 1)
-                if k in ("expr", "expression") and v in EXPRESSION_MAP:
-                    extracted["expression"] = EXPRESSION_MAP[v]
+                if k in ("expr", "expression") and v in expression_map:
+                    extracted["expression"] = expression_map[v]
                 elif k == "motion" and v in motion_map:
                     extracted["motion"] = motion_map[v]
                 elif k in ("handl", "hand_l") and v in HAND_MAP:
@@ -144,8 +168,8 @@ def parse_tags(
                     extracted["pose"] = POSE_MAP[v]
                 continue
 
-            if low in EXPRESSION_MAP:
-                extracted["expression"] = EXPRESSION_MAP[low]
+            if low in expression_map:
+                extracted["expression"] = expression_map[low]
             elif low in motion_map:
                 extracted["motion"] = motion_map[low]
             elif low in POSE_MAP:
@@ -255,7 +279,7 @@ def _split_sentences(body: str, max_chars: int = 42) -> list[str]:
 
 
 def _split_line_segments(
-    line: str, motion_map=None
+    line: str, motion_map=None, expression_map=None
 ) -> list[tuple[dict[str, str | None], str]]:
     """1行をタグ出現位置で区切る。
 
@@ -277,7 +301,9 @@ def _split_line_segments(
         # Markdown リンク [text](url) はタグではない
         if line[m.end() : m.end() + 1] == "(":
             continue
-        tags, _ = parse_tags(m.group(0), motion_map=motion_map)
+        tags, _ = parse_tags(
+            m.group(0), motion_map=motion_map, expression_map=expression_map
+        )
         if all(v is None for v in tags.values()):
             continue
         before = line[pos : m.start()]
@@ -310,11 +336,13 @@ def build_utterances(
     default_handR: str | None = None,
     default_pose: str | None = None,
     extra_motion_ids=None,
+    extra_expression_ids=None,
 ) -> tuple[str, list[UtteranceChunk]]:
     display_lines: list[str] = []
     chunks: list[UtteranceChunk] = []
 
     motion_map = _motion_map(extra_motion_ids)
+    expression_map = _expression_map(extra_expression_ids)
     # API引数で直接渡された motion もタグと同じ辞書で正規化する
     # （nod -> Nod 等）。辞書に無いIDは将来のプリセット用にそのまま通す。
     if default_motion:
@@ -334,7 +362,9 @@ def build_utterances(
         # 区切りを跨いで文を合体させると、後の文のモーションが
         # 音声の文タイミングと合わなくなる。
         line_chunk_idx = 0
-        for tags, segment in _split_line_segments(line, motion_map):
+        for tags, segment in _split_line_segments(
+            line, motion_map, expression_map
+        ):
             speech_body = sanitize_for_speech(strip_tags_keep_markdown(segment))
             if not speech_body:
                 continue
