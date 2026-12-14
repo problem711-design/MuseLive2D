@@ -95,7 +95,7 @@ export async function initAvatarMotions(
 
   let index: AvatarIndex;
   try {
-    const res = await fetch(`${baseUrl}avatars/index.json`);
+    const res = await fetch(`${baseUrl}avatars/index.json`, { cache: "no-cache" });
     if (!res.ok) return noop;
     index = (await res.json()) as AvatarIndex;
   } catch {
@@ -318,11 +318,34 @@ export async function initAvatarMotions(
     }
   };
 
+  // モーションチップ（動作名）を宣言から描く。Cubism の表示成否に
+  // 関わらず宣言が読めた時点で出す（表示失敗時に前のチップが残ると
+  // 「モーション名が出ていない」ように見えるため）。
+  const renderChips = (d: AvatarDecl | null, enabled = true) => {
+    if (!chipsEl) return;
+    chipsEl.replaceChildren();
+    if (!d?.motions) return;
+    for (const [id, motion] of Object.entries(d.motions)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      // 表示切替完了前は押せないようにする（旧宣言で再生される競合防止）
+      btn.disabled = !enabled;
+      btn.textContent = motion.label ?? id;
+      // 表に出すのは動作名だけ。description（対応表の全文）は
+      // 宣言とブリーフに残し、Muse が参照する用（UI には出さない）。
+      btn.title = motion.label ?? id;
+      btn.addEventListener("click", () => void play(id));
+      chipsEl.appendChild(btn);
+    }
+  };
+
   async function loadAvatar(avatarId: string) {
     const token = ++loadToken;
     let loaded: AvatarDecl;
     try {
-      const res = await fetch(`${baseUrl}avatars/${encodeURIComponent(avatarId)}/avatar.json`);
+      const res = await fetch(`${baseUrl}avatars/${encodeURIComponent(avatarId)}/avatar.json`, {
+        cache: "no-cache",
+      });
       if (!res.ok) return;
       loaded = (await res.json()) as AvatarDecl;
     } catch {
@@ -332,11 +355,15 @@ export async function initAvatarMotions(
     if (token !== loadToken) return;
     if (loaded.id !== avatarId) return;
     if (!(loaded.stage?.width > 0) || !(loaded.stage?.height > 0)) return;
+    // 宣言が読めた時点でチップを出す。Cubism 表示に失敗した場合は
+    // 現在のアバターのチップへ戻す（下の失敗経路で renderChips(decl)）。
+    renderChips(loaded, false);
     if (loaded.kind === "cubism") {
       // 素材未配置・CDN不達などで失敗したら現在のアバターを維持する
       const ctl = getCubism();
       if (!ctl || !loaded.model) {
         onStatus?.(`${loaded.label} を表示できません（Cubism表示先がありません）`, true);
+        renderChips(decl);
         if (selectEl && decl) selectEl.value = decl.id;
         if (!decl && index.avatars[0] && index.avatars[0].id !== avatarId) {
           void loadAvatar(index.avatars[0].id);
@@ -361,6 +388,7 @@ export async function initAvatarMotions(
           `${loaded.label} の読み込みに失敗しました（素材配置と回線を確認）: ${e instanceof Error ? e.message : String(e)}`,
           true,
         );
+        renderChips(decl);
         if (selectEl && decl) selectEl.value = decl.id;
         if (!decl && index.avatars[0] && index.avatars[0].id !== avatarId) {
           void loadAvatar(index.avatars[0].id);
@@ -393,19 +421,7 @@ export async function initAvatarMotions(
       }
       selectEl.value = avatarId;
     }
-    if (chipsEl) {
-      chipsEl.replaceChildren();
-      for (const [id, motion] of Object.entries(decl.motions)) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.textContent = motion.label ?? id;
-        // 表に出すのは動作名だけ。description（対応表の全文）は
-        // 宣言とブリーフに残し、Muse が参照する用（UI には出さない）。
-        btn.title = motion.label ?? id;
-        btn.addEventListener("click", () => void play(id));
-        chipsEl.appendChild(btn);
-      }
-    }
+    renderChips(decl);
   }
 
   if (selectEl) {
@@ -459,6 +475,7 @@ export async function initAvatarMotions(
           try {
             const res = await fetch(
               `${baseUrl}avatars/${encodeURIComponent(a.id)}/avatar.json`,
+              { cache: "no-cache" },
             );
             if (!res.ok) continue;
             const d = (await res.json()) as AvatarDecl;
