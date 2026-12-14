@@ -1,0 +1,122 @@
+{
+ "schema": 1,
+ "id": "haru-greeter",
+ "label": "ハル（受付）",
+ "kind": "cubism",
+ "model": "runtime/haru_greeter_t05.model3.json",
+ "stage": {
+  "width": 1000,
+  "height": 1000
+ },
+ "motions": {
+  "haru-idle": {
+   "label": "待機",
+   "cubismIndex": 0
+  },
+  "haru-m01": {
+   "label": "モーション1",
+   "cubismIndex": 1
+  },
+  "haru-m02": {
+   "label": "モーション2",
+   "cubismIndex": 2
+  },
+  "haru-m03": {
+   "label": "モーション3",
+   "cubismIndex": 3
+  },
+  "haru-m04": {
+   "label": "モーション4",
+   "cubismIndex": 4
+  },
+  "haru-m05": {
+   "label": "モーション5",
+   "cubismIndex": 5
+  },
+  "haru-m06": {
+   "label": "モーション6",
+   "cubismIndex": 6
+  },
+  "haru-m07": {
+   "label": "モーション7",
+   "cubismIndex": 7
+  },
+  "haru-m08": {
+   "label": "モーション8",
+   "cubismIndex": 8
+  },
+  "haru-m09": {
+   "label": "モーション9",
+   "cubismIndex": 9
+  },
+  "haru-m10": {
+   "label": "モーション10",
+   "cubismIndex": 10
+  },
+  "haru-m11": {
+   "label": "モーション11",
+   "cubismIndex": 11
+  },
+  "haru-m12": {
+   "label": "モーション12",
+   "cubismIndex": 12
+  },
+  "haru-m13": {
+   "label": "モーション13",
+   "cubismIndex": 13
+  },
+  "haru-m14": {
+   "label": "モーション14",
+   "cubismIndex": 14
+  },
+  "haru-m15": {
+   "label": "モーション15",
+   "cubismIndex": 15
+  },
+  "haru-m16": {
+   "label": "モーション16",
+   "cubismIndex": 16
+  },
+  "haru-m17": {
+   "label": "モーション17",
+   "cubismIndex": 17
+  },
+  "haru-m18": {
+   "label": "モーション18",
+   "cubismIndex": 18
+  },
+  "haru-m19": {
+   "label": "モーション19",
+   "cubismIndex": 19
+  },
+  "haru-m20": {
+   "label": "モーション20",
+   "cubismIndex": 20
+  },
+  "haru-m21": {
+   "label": "モーション21",
+   "cubismIndex": 21
+  },
+  "haru-m22": {
+   "label": "モーション22",
+   "cubismIndex": 22
+  },
+  "haru-m23": {
+   "label": "モーション23",
+   "cubismIndex": 23
+  },
+  "haru-m24": {
+   "label": "モーション24",
+   "cubismIndex": 24
+  },
+  "haru-m25": {
+   "label": "モーション25",
+   "cubismIndex": 25
+  },
+  "haru-m26": {
+   "label": "モーション26",
+   "cubismIndex": 26
+  }
+ },
+ "fallbacks": {}
+}

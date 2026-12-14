@@ -53,15 +53,23 @@ def _load_declaration(avatar_dir: Path) -> dict[str, Any] | None:
     motions = data.get("motions")
     if not isinstance(motions, dict):
         motions = {}
-    # frames が空・不正なモーションは宣言から落とし、フォールバックに回す
-    data["motions"] = {
-        mid: m
-        for mid, m in motions.items()
-        if isinstance(m, dict)
-        and isinstance(m.get("frames"), list)
-        and m["frames"]
-        and all(isinstance(f, dict) and isinstance(f.get("file"), str) for f in m["frames"])
-    }
+    # frames が空・不正なモーションは宣言から落とし、フォールバックに回す。
+    # kind="cubism" のモーションは frames の代わりに cubismIndex を持つ。
+    def _valid_motion(m: Any) -> bool:
+        if not isinstance(m, dict):
+            return False
+        if isinstance(m.get("cubismIndex"), int) and not isinstance(
+            m.get("cubismIndex"), bool
+        ):
+            return m["cubismIndex"] >= 0
+        frames = m.get("frames")
+        return (
+            isinstance(frames, list)
+            and bool(frames)
+            and all(isinstance(f, dict) and isinstance(f.get("file"), str) for f in frames)
+        )
+
+    data["motions"] = {mid: m for mid, m in motions.items() if _valid_motion(m)}
     fallbacks = data.get("fallbacks")
     data["fallbacks"] = fallbacks if isinstance(fallbacks, dict) else {}
     return data

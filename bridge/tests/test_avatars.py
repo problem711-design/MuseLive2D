@@ -1,0 +1,54 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import avatars
+
+
+class LoadDeclarationTest(unittest.TestCase):
+    def _write_decl(self, root: Path, decl: dict) -> Path:
+        d = root / decl["id"]
+        d.mkdir()
+        (d / "avatar.json").write_text(json.dumps(decl), encoding="utf-8")
+        return d
+
+    def test_cubism_motions_kept(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self._write_decl(Path(td), {
+                "id": "haru-greeter",
+                "label": "ハル（受付）",
+                "kind": "cubism",
+                "model": "runtime/haru_greeter_t05.model3.json",
+                "motions": {
+                    "haru-idle": {"label": "待機", "cubismIndex": 0},
+                    "haru-m01": {"label": "モーション1", "cubismIndex": 1},
+                    "bad-neg": {"label": "x", "cubismIndex": -1},
+                    "bad-bool": {"label": "x", "cubismIndex": True},
+                    "bad-empty": {"label": "x", "frames": []},
+                },
+                "fallbacks": {},
+            })
+            decl = avatars._load_declaration(d)
+            self.assertIsNotNone(decl)
+            self.assertEqual(sorted(decl["motions"].keys()), ["haru-idle", "haru-m01"])
+
+    def test_frame_motions_still_kept(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self._write_decl(Path(td), {
+                "id": "operator-01",
+                "motions": {
+                    "wave": {"label": "手を振る", "frames": [{"file": "motions/wave_1.png"}]},
+                    "broken": {"label": "x", "frames": [{"nofile": 1}]},
+                },
+            })
+            decl = avatars._load_declaration(d)
+            self.assertIsNotNone(decl)
+            self.assertEqual(list(decl["motions"].keys()), ["wave"])
+
+
+if __name__ == "__main__":
+    unittest.main()

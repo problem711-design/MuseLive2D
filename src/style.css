@@ -570,3 +570,25 @@ body.motion-playing .hangar-steam {
 #avatar-motion-overlay img { position: absolute; }
 #avatar-motion-base { inset: 0; width: 100%; height: 100%; opacity: 1; z-index: 0; }
 #avatar-motion-frame-a, #avatar-motion-frame-b { opacity: 0; }
+
+/* ---- Cubismモデル表示（ハル等） ---- */
+#cubism-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+#cubism-stage.hidden { display: none; }
+#cubism-stage canvas { display: block; }
+/* Cubism表示中は差分方式の立ち絵を隠す（比較モードでは左半分に出す） */
+body.cubism-active:not(.compare) #stage { visibility: hidden; }
+body.cubism-active #avatar-motion-overlay { display: none; }
+body.compare #stage {
+  width: 50%;
+  visibility: visible;
+}
+body.compare #cubism-stage {
+  left: 50%;
+  width: 50%;
+}
+body.embed-phone #cubism-stage { background: transparent; }

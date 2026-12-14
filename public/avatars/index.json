@@ -16,6 +16,39 @@
     "thumbs-up",
     "wave"
    ]
+  },
+  {
+   "id": "haru-greeter",
+   "label": "ハル（受付）",
+   "motions": [
+    "haru-idle",
+    "haru-m01",
+    "haru-m02",
+    "haru-m03",
+    "haru-m04",
+    "haru-m05",
+    "haru-m06",
+    "haru-m07",
+    "haru-m08",
+    "haru-m09",
+    "haru-m10",
+    "haru-m11",
+    "haru-m12",
+    "haru-m13",
+    "haru-m14",
+    "haru-m15",
+    "haru-m16",
+    "haru-m17",
+    "haru-m18",
+    "haru-m19",
+    "haru-m20",
+    "haru-m21",
+    "haru-m22",
+    "haru-m23",
+    "haru-m24",
+    "haru-m25",
+    "haru-m26"
+   ]
   }
  ]
 }

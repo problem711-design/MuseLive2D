@@ -3,6 +3,7 @@
 // 再生方式: 土台（腕消し立ち絵）は常時不透明で固定し、フレーム遷移は
 // 次フレームを不透明で下に置いて前フレームだけフェードアウトさせる
 // （両方向クロスフェードだと裏の髪が透けてチラつくため）。
+import { createCubismAvatar, type CubismAvatar } from "./cubismAvatar";
 
 interface MotionFrame {
   file: string;
@@ -13,16 +14,22 @@ interface MotionFrame {
 }
 interface MotionDecl {
   label: string;
-  frames: MotionFrame[];
+  frames?: MotionFrame[];
   frameMs?: number;
   holdMs?: number;
+  /** kind="cubism" のアバター用: model3.json 内モーションの通し番号 */
+  cubismIndex?: number;
 }
 interface AvatarDecl {
   id: string;
   label: string;
+  /** 省略時は差分フレーム方式。"cubism" は本物の .moc3 モデル */
+  kind?: string;
+  /** kind="cubism" の model3.json への相対パス */
+  model?: string;
   stage: { width: number; height: number };
-  base: string;
-  baseNoArms: string;
+  base?: string;
+  baseNoArms?: string;
   motions: Record<string, MotionDecl>;
   fallbacks?: Record<string, string>;
 }
@@ -34,11 +41,23 @@ export interface AvatarMotions {
   play: (motionId: string) => boolean;
   has: (motionId: string) => boolean;
   currentAvatar: () => string | null;
+  /** 現在のアバターが Cubism モデルかどうか */
+  isCubism: () => boolean;
+  /** Cubism 表示中のみ有効。差分方式では何もしない */
+  setCubismExpression: (id: string | null) => void;
+  setCubismMouth: (value: number) => void;
+  setCubismGaze: (x: number, y: number) => void;
+  clearCubismGaze: () => void;
+  playCubismTag: (tag: string) => boolean;
+  /** 並べて比較: Cubism と差分アバターを左右に並べる */
+  setCompare: (on: boolean) => Promise<boolean>;
   /** ブリッジの avatar_changed 通知を受けて表示アバターを切り替える。 */
   applyRemoteAvatar: (avatarId: string | null, avatars?: { id: string; label: string }[]) => void;
 }
 
-export async function initAvatarMotions(): Promise<AvatarMotions> {
+export async function initAvatarMotions(
+  onStatus?: (text: string, error?: boolean) => void,
+): Promise<AvatarMotions> {
   const baseUrl = import.meta.env.BASE_URL;
   const overlay = document.getElementById("avatar-motion-overlay") as HTMLElement | null;
   const baseImg = document.getElementById("avatar-motion-base") as HTMLImageElement | null;
@@ -50,6 +69,13 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     play: () => false,
     has: () => false,
     currentAvatar: () => null,
+    isCubism: () => false,
+    setCubismExpression: () => {},
+    setCubismMouth: () => {},
+    setCubismGaze: () => {},
+    clearCubismGaze: () => {},
+    playCubismTag: () => false,
+    setCompare: async () => false,
     applyRemoteAvatar: () => {},
   };
   if (!overlay || !baseImg || !frameA || !frameB) return noop;
@@ -64,6 +90,13 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
   }
   if (!index.avatars?.length) return noop;
 
+  const cubismEl = document.getElementById("cubism-stage") as HTMLElement | null;
+  let cubism: CubismAvatar | null = null;
+  const getCubism = (): CubismAvatar | null => {
+    if (!cubismEl) return null;
+    cubism ??= createCubismAvatar(cubismEl);
+    return cubism;
+  };
   const urlAvatar = new URLSearchParams(location.search).get("avatar");
   let decl: AvatarDecl | null = null;
   let playToken = 0;
@@ -74,7 +107,14 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     const seen = new Set<string>();
     let cur: string | undefined = motionId;
     while (cur && !seen.has(cur)) {
-      if (Object.hasOwn(decl.motions, cur) && decl.motions[cur].frames?.length) return cur;
+      if (Object.hasOwn(decl.motions, cur)) {
+        const m = decl.motions[cur];
+        const valid =
+          decl.kind === "cubism"
+            ? typeof m.cubismIndex === "number"
+            : Boolean(m.frames?.length);
+        if (valid) return cur;
+      }
       seen.add(cur);
       cur = decl.fallbacks?.[cur];
     }
@@ -172,7 +212,12 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
 
   async function play(motionId: string): Promise<boolean> {
     const resolved = resolve(motionId);
-    if (!resolved || !decl || !overlay || !baseImg || !frameA || !frameB) return false;
+    if (!resolved || !decl) return false;
+    if (decl.kind === "cubism") {
+      const idx = decl.motions[resolved].cubismIndex;
+      return typeof idx === "number" ? (getCubism()?.playMotion(idx) ?? false) : false;
+    }
+    if (!overlay || !baseImg || !frameA || !frameB || !decl.baseNoArms) return false;
     const motion = decl.motions[resolved];
     const token = ++playToken;
     // 前回再生の最終フレームが残らないよう開始前にリセットする
@@ -209,7 +254,8 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     setStageHidden(true);
     try {
       const frameMs = motion.frameMs ?? 120;
-      const seq = [...motion.frames, ...[...motion.frames].reverse().slice(1)];
+      const frames = motion.frames ?? [];
+      const seq = [...frames, ...[...frames].reverse().slice(1)];
       let front = frameA;
       let back = frameB;
       for (let i = 0; i < seq.length; i++) {
@@ -217,7 +263,7 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
         place(back, seq[i]);
         const ready = await decodeReady(back);
         if (token !== playToken) return true;
-        const isHoldFrame = i === motion.frames.length - 1;
+        const isHoldFrame = i === frames.length - 1;
         if (!ready) {
           // デコードが間に合わないフレームは出さない。前の画像を
           // 新しい枠で出すと大きくズレて見えるため、前のフレームを残す。
@@ -231,7 +277,7 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
         front.style.transition = `opacity ${Math.min(85, frameMs)}ms linear`;
         front.style.opacity = "0";
         [front, back] = [back, front];
-        const isHold = i === motion.frames.length - 1;
+        const isHold = i === frames.length - 1;
         await wait(isHold ? (motion.holdMs ?? 600) : frameMs);
       }
       return true;
@@ -247,6 +293,7 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
   }
 
   const preload = (d: AvatarDecl) => {
+    if (d.kind === "cubism" || !d.baseNoArms) return;
     const files = new Set<string>([d.baseNoArms]);
     for (const motion of Object.values(d.motions)) {
       for (const frame of motion.frames ?? []) files.add(frame.file);
@@ -272,6 +319,42 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     if (token !== loadToken) return;
     if (loaded.id !== avatarId) return;
     if (!(loaded.stage?.width > 0) || !(loaded.stage?.height > 0)) return;
+    if (loaded.kind === "cubism") {
+      // 素材未配置・CDN不達などで失敗したら現在のアバターを維持する
+      const ctl = getCubism();
+      if (!ctl || !loaded.model) {
+        onStatus?.(`${loaded.label} を表示できません（Cubism表示先がありません）`, true);
+        if (selectEl && decl) selectEl.value = decl.id;
+        if (!decl && index.avatars[0] && index.avatars[0].id !== avatarId) {
+          void loadAvatar(index.avatars[0].id);
+        }
+        return;
+      }
+      try {
+        onStatus?.(`${loaded.label} を読み込み中…`);
+        await ctl.show(`${baseUrl}avatars/${loaded.id}/${loaded.model}`);
+      } catch (e) {
+        onStatus?.(
+          `${loaded.label} の読み込みに失敗しました（素材配置と回線を確認）: ${e instanceof Error ? e.message : String(e)}`,
+          true,
+        );
+        if (selectEl && decl) selectEl.value = decl.id;
+        if (!decl && index.avatars[0] && index.avatars[0].id !== avatarId) {
+          void loadAvatar(index.avatars[0].id);
+        }
+        return;
+      }
+      if (token !== loadToken) {
+        // 読み込み中に別アバターへ切り替わっていたら表示を戻す
+        if (decl?.kind !== "cubism") ctl.hide();
+        return;
+      }
+      document.body.classList.add("cubism-active");
+      onStatus?.(`${loaded.label} を表示中`);
+    } else {
+      document.body.classList.remove("cubism-active", "compare");
+      cubism?.hide();
+    }
     decl = loaded;
     playToken++; // 再生中の旧アバターのモーションを止める
     overlay?.classList.add("hidden");
@@ -315,7 +398,9 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     urlAvatar && index.avatars.some((a) => a.id === urlAvatar)
       ? urlAvatar
       : index.avatars[0].id;
-  await loadAvatar(initial);
+  // 初期読み込みは待たない。Cubism の CDN 読み込みで
+  // ビューア全体の初期化（表情ボタン等）を止めないため。
+  void loadAvatar(initial).catch(() => {});
 
   return {
     play: (motionId) => {
@@ -325,6 +410,44 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     },
     has: (motionId) => resolve(motionId) !== null,
     currentAvatar: () => decl?.id ?? null,
+    isCubism: () => decl?.kind === "cubism",
+    setCubismExpression: (id) => cubism?.setExpression(id),
+    setCubismMouth: (value) => cubism?.setMouth(value),
+    setCubismGaze: (x, y) => cubism?.setGaze(x, y),
+    clearCubismGaze: () => cubism?.clearGaze(),
+    playCubismTag: (tag) => cubism?.playTag(tag) ?? false,
+    setCompare: async (on) => {
+      if (!on) {
+        document.body.classList.remove("compare");
+        return true;
+      }
+      if (decl?.kind !== "cubism") {
+        // 宣言だけ先に読んで Cubism アバターを特定してから切り替える。
+        // 見つからない場合に現在の選択を壊さないため。
+        let targetId: string | null = null;
+        for (const a of index.avatars) {
+          if (a.id === decl?.id) continue;
+          try {
+            const res = await fetch(
+              `${baseUrl}avatars/${encodeURIComponent(a.id)}/avatar.json`,
+            );
+            if (!res.ok) continue;
+            const d = (await res.json()) as AvatarDecl;
+            if (d.kind === "cubism") {
+              targetId = a.id;
+              break;
+            }
+          } catch {
+            continue;
+          }
+        }
+        if (!targetId) return false;
+        await loadAvatar(targetId);
+        if (decl?.kind !== "cubism") return false;
+      }
+      document.body.classList.add("compare");
+      return true;
+    },
     applyRemoteAvatar: (avatarId, avatars) => {
       if (selectEl && avatars?.length) {
         const known = new Set([...selectEl.options].map((o) => o.value));

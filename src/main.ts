@@ -55,7 +55,21 @@ async function main() {
     setStatus(`警告: ${loadResult.failedTextures.length} 件のテクスチャが読み込めませんでした`, true);
   }
 
-  const avatarMotions = await initAvatarMotions();
+  const avatarMotions = await initAvatarMotions((text, error) => setStatus(text, error));
+  document.getElementById("avatar-compare")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const on = !document.body.classList.contains("compare");
+    btn.disabled = true;
+    try {
+      const ok = await avatarMotions.setCompare(on);
+      if (!ok) setStatus("比較相手のCubismアバターを読み込めませんでした", true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = document.body.classList.contains("compare")
+        ? "比較を閉じる"
+        : "並べて比較";
+    }
+  });
 
   const motion = new IkiMotion(
     model,
@@ -108,6 +122,7 @@ async function main() {
     gazeX = clamp1(nx);
     gazeY = clamp1(ny);
     motion.setGazeTarget(clamp1(nx * 1.5), clamp1(ny * 1.5));
+    avatarMotions.setCubismGaze(clamp1(nx), clamp1(ny));
     gazeOn = true;
   }
   window.addEventListener("pointermove", (e) => {
@@ -119,6 +134,7 @@ async function main() {
   document.documentElement.addEventListener("mouseleave", () => {
     if (gazeOn) {
       motion.clearGazeTarget();
+      avatarMotions.clearCubismGaze();
       gazeOn = false;
       gazeX = 0;
       gazeY = 0;
@@ -151,6 +167,7 @@ async function main() {
   normalBtn.textContent = "通常";
   normalBtn.classList.add("selected");
   normalBtn.addEventListener("click", () => {
+    avatarMotions.setCubismExpression(null);
     motion.stopExpression();
     currentExpression = null;
     refreshExpressionButtons();
@@ -162,7 +179,11 @@ async function main() {
     btn.textContent = EXPRESSION_LABELS[expr.id] ?? expr.id;
     btn.title = expr.description ?? expr.id;
     btn.addEventListener("click", () => {
-      if (motion.playExpression(expr.id)) {
+      if (avatarMotions.isCubism()) {
+        avatarMotions.setCubismExpression(expr.id);
+        currentExpression = expr.id;
+        refreshExpressionButtons();
+      } else if (motion.playExpression(expr.id)) {
         currentExpression = expr.id;
         refreshExpressionButtons();
       }
@@ -187,7 +208,8 @@ async function main() {
         (MOTION_LABELS[group] ?? group) + (clips.length > 1 ? ` ${index + 1}` : "");
       btn.title = clip.description ?? group;
       btn.addEventListener("click", () => {
-        motion.playMotion(group, index);
+        if (avatarMotions.isCubism()) avatarMotions.playCubismTag(group);
+        else motion.playMotion(group, index);
       });
       motionButtons.push({ group, index, btn });
       motionsEl.appendChild(btn);
@@ -899,6 +921,25 @@ async function main() {
 
   // ---- bridge SSE playback (stage 4) ----
   function applySpeakState(item: SpeakEventData) {
+    if (avatarMotions.isCubism()) {
+      if (item.expression != null) {
+        avatarMotions.setCubismExpression(
+          item.expression === "normal" ? null : item.expression,
+        );
+        currentExpression = item.expression === "normal" ? null : item.expression;
+        refreshExpressionButtons();
+      }
+      let played = false;
+      if (item.motion != null) {
+        played = avatarMotions.has(item.motion)
+          ? avatarMotions.play(item.motion)
+          : avatarMotions.playCubismTag(item.motion);
+      }
+      if (!played && item.pose != null && avatarMotions.has(item.pose)) {
+        avatarMotions.play(item.pose);
+      }
+      return;
+    }
     if (item.expression != null) {
       if (item.expression === "normal") {
         if (voice.appliedExpression !== null) {
@@ -1227,8 +1268,12 @@ async function main() {
       if (st === "thinking") {
         // 考え中は腕組み＋うつむき。元のポーズは終了時に戻す。
         if (thinkingPrevPose === undefined) thinkingPrevPose = handPose.pose;
-        setPose("crossed");
-        motion.playMotion("Droop", 0);
+        if (avatarMotions.isCubism()) {
+          avatarMotions.playCubismTag("Droop");
+        } else {
+          setPose("crossed");
+          motion.playMotion("Droop", 0);
+        }
       } else if (thinkingPrevPose !== undefined) {
         if (handPose.pose === "crossed") setPose(thinkingPrevPose);
         thinkingPrevPose = undefined;
@@ -1411,6 +1456,11 @@ async function main() {
           player.setParameter("ParamMouthOpenY", audio.mouth);
         }
       }
+      if (avatarMotions.isCubism()) {
+        avatarMotions.setCubismMouth(
+          voice.playing ? voice.mouth : audioActive() ? audio.mouth : 0,
+        );
+      }
       if (audioActive()) {
         if (currentExpression === null) {
           player.setParameter("ParamMouthForm", audio.listen);
@@ -1419,6 +1469,9 @@ async function main() {
           player.setParameter("ParamBodyAngleY", audio.pulse * 2.5);
         }
       }
+    }
+    if (!voice.playing && !audioActive() && avatarMotions.isCubism()) {
+      avatarMotions.setCubismMouth(0);
     }
     for (const [id, v] of active) player.setParameter(id, v);
     if (!freeze) applyHandPose();
@@ -1433,7 +1486,10 @@ async function main() {
   // 隠れたまま WebGL 描画を回し続けると内蔵GPUでモーションが重くなる。
   let playerRunning = true;
   new MutationObserver(() => {
-    const playing = document.body.classList.contains("motion-playing");
+    const playing =
+      document.body.classList.contains("motion-playing") ||
+      (document.body.classList.contains("cubism-active") &&
+        !document.body.classList.contains("compare"));
     if (playing && playerRunning) { player.stop(); playerRunning = false; }
     else if (!playing && !playerRunning) { player.start(); playerRunning = true; }
   }).observe(document.body, { attributes: true, attributeFilter: ["class"] });

@@ -83,3 +83,34 @@ GitHubコネクタのsnapshot pushがバイナリを送れないため、リポ�
 `update-from-github.bat` が更新時に `.png` へ復元する。手動で復元する場合は
 base64デコードして同名の `.png` に書き出すこと。素材を差し替えたら
 `.png.b64` も再生成すること。
+
+## Cubismモデル（kind: "cubism"）
+
+本物の Live2D Cubism モデル（.moc3）もアバターとして切り替えられる。
+宣言は `kind: "cubism"` と `model`（model3.json への相対パス）を持ち、
+モーションはフレームの代わりに `cubismIndex`（model3.json 内の通し番号）で宣言する。
+表示は PixiJS + pixi-live2d-display（MIT）を CDN から遅延読み込みする。
+Cubism Core は Live2D 社のプロプライエタリ・ランタイムのため
+リポジトリへ同梱せず、公式 CDN（cubism.live2d.com）から読み込む。
+オフラインで使いたい場合は Cubism SDK for Web から
+`live2dcubismcore.min.js` を取り出して `public/live2dcubismcore.min.js`
+へ置く（gitignore 済み。あれば CDN より優先される）。
+
+### ハル（受付バージョン）の配置手順
+
+公式サンプル素材は再配布を避けるためリポジトリに入れていない
+（`public/avatars/haru-greeter/runtime/` は gitignore 済み）。
+使う場合は各自で公式ページからダウンロードし、ZIP 内の
+`runtime/` フォルダの中身をそのまま
+`public/avatars/haru-greeter/runtime/` へ置く。
+更新バッチ（robocopy）は削除を行わないため、配置済み素材は更新後も残る。
+配置後は `update-and-build.bat` で再ビルドすると dist へ入り、
+スマホへもブリッジ経由でダウンロードできる（自分の端末への配信のみ）。
+素材が無い状態でハルを選ぶと、読み込み失敗として現在のアバターを維持する。
+
+ライセンス: ハルは Live2D オリジナルキャラクターで、一般ユーザー・
+小規模事業者（直近売上1,000万円未満）は無償提供素材使用許諾＋
+サンプルデータ利用規約への同意で商用・非商用とも利用可。
+ただし素材そのものの再配布はしない（上記のローカル配置方式）。
+SDK の出版許諾契約も一般ユーザー・小規模事業者は免除される
+（拡張性アプリケーションを除く）。

@@ -1,0 +1,313 @@
+// 本物の Live2D Cubism モデル（.moc3）再生。
+//
+// 方式: PixiJS + pixi-live2d-display（MIT）を CDN から遅延読み込みする。
+// Cubism Core（live2dcubismcore.min.js）は Live2D 社のプロプライエタリ
+// ランタイムで、リポジトリへの同梱・再配布はしない。読み込み順は
+//   1. ローカル配置 public/live2dcubismcore.min.js（gitignore 済み、
+//      Cubism SDK for Web からユーザーが自分で置く場合）
+//   2. Live2D 公式 CDN（cubism.live2d.com）
+// の順で試す。モデル素材自体もリポジトリには入れず、
+// public/avatars/<id>/runtime/ へローカル配置する（gitignore 済み）。
+//
+// 表情・視線・口パク・頷き等のタグ動作は、モーション更新後の
+// beforeModelUpdate フックで標準パラメータへ上書きする。
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type AnyObj = Record<string, any>;
+
+const CORE_LOCAL = "live2dcubismcore.min.js";
+const CORE_CDN =
+  "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js";
+const PIXI_CDN =
+  "https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js";
+const DISPLAY_CDN =
+  "https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js";
+
+const scriptPromises = new Map<string, Promise<void>>();
+
+function loadScript(src: string): Promise<void> {
+  const cached = scriptPromises.get(src);
+  if (cached) return cached;
+  const p = new Promise<void>((resolve, reject) => {
+    const el = document.createElement("script");
+    el.src = src;
+    el.async = true;
+    el.onload = () => resolve();
+    el.onerror = () => {
+      scriptPromises.delete(src);
+      el.remove();
+      reject(new Error(`script load failed: ${src}`));
+    };
+    document.head.appendChild(el);
+  });
+  scriptPromises.set(src, p);
+  return p;
+}
+
+async function loadRuntime(baseUrl: string): Promise<AnyObj> {
+  const w = window as AnyObj;
+  if (!w.Live2DCubismCore) {
+    // ローカル配置があればそれを使い、無ければ公式CDNへ落とす。
+    // 配信側のフォールバックでHTML等が返り onload しても、
+    // グローバルが無ければ失敗としてCDNを試す。
+    try {
+      await loadScript(`${baseUrl}${CORE_LOCAL}`);
+      if (!w.Live2DCubismCore) throw new Error("local core missing");
+    } catch {
+      scriptPromises.delete(`${baseUrl}${CORE_LOCAL}`);
+      await loadScript(CORE_CDN);
+    }
+  }
+  if (!w.Live2DCubismCore) throw new Error("Cubism Core が読み込めませんでした");
+  if (!w.PIXI) {
+    await loadScript(PIXI_CDN);
+    if (!w.PIXI) scriptPromises.delete(PIXI_CDN);
+  }
+  if (!w.PIXI?.live2d?.Live2DModel) {
+    await loadScript(DISPLAY_CDN);
+    if (!w.PIXI?.live2d?.Live2DModel) scriptPromises.delete(DISPLAY_CDN);
+  }
+  if (!w.PIXI?.live2d?.Live2DModel) {
+    throw new Error("pixi-live2d-display が読み込めませんでした");
+  }
+  return w.PIXI as AnyObj;
+}
+
+// 表情タグ → 標準パラメータの目標値。モデルに無いパラメータは無視される。
+// 符号・強さはハル（受付）で目視確認前提の近似値。
+const EXPRESSIONS: Record<string, Record<string, number>> = {
+  smile: { ParamEyeLSmile: 0.8, ParamEyeRSmile: 0.8, ParamMouthForm: 1, ParamTere: 0.3 },
+  laugh: { ParamEyeLSmile: 1, ParamEyeRSmile: 1, ParamMouthForm: 1, ParamTere: 0.4 },
+  angry: {
+    ParamBrowLAngle: -1, ParamBrowRAngle: -1,
+    ParamBrowLY: -0.6, ParamBrowRY: -0.6, ParamMouthForm: -1,
+  },
+  sad: {
+    ParamBrowLAngle: 1, ParamBrowRAngle: 1,
+    ParamBrowLY: -0.4, ParamBrowRY: -0.4, ParamMouthForm: -0.8, ParamTear: 0.8,
+  },
+  surprised: {
+    ParamBrowLY: 1, ParamBrowRY: 1,
+    ParamEyeLOpen: 1.2, ParamEyeROpen: 1.2, ParamMouthForm: 0,
+  },
+  nervous: {
+    ParamBrowLAngle: 0.7, ParamBrowRAngle: 0.7,
+    ParamMouthForm: -0.5, ParamTere: 1,
+  },
+  relieved: { ParamEyeLSmile: 0.5, ParamEyeRSmile: 0.5, ParamMouthForm: 0.6, ParamTere: 0.2 },
+};
+
+// 頷き等のタグ動作: 開始からの経過でパラメータへ加算する波形。
+const TAG_MOTIONS: Record<
+  string,
+  { ms: number; apply: (t: number) => Record<string, number> }
+> = {
+  Nod: { ms: 700, apply: (t) => ({ ParamAngleY: Math.sin(t * Math.PI * 2) * 10 }) },
+  Shake: { ms: 700, apply: (t) => ({ ParamAngleX: Math.sin(t * Math.PI * 3) * 12 }) },
+  Tilt: { ms: 900, apply: (t) => ({ ParamAngleZ: Math.sin(t * Math.PI) * 10 }) },
+  Droop: {
+    ms: 1200,
+    apply: (t) => ({
+      ParamAngleY: -Math.sin(t * Math.PI) * 12,
+      ParamBodyAngleY: -Math.sin(t * Math.PI) * 4,
+    }),
+  },
+  Bounce: {
+    ms: 800,
+    apply: (t) => ({ ParamBodyAngleY: Math.abs(Math.sin(t * Math.PI * 2)) * 5 }),
+  },
+  Flinch: { ms: 450, apply: (t) => ({ ParamAngleY: Math.sin(t * Math.PI) * 8 }) },
+};
+
+export interface CubismAvatar {
+  /** モデルを読み込んで表示する。失敗時は例外（呼び出し側で従来アバター維持）。 */
+  show: (modelUrl: string) => Promise<void>;
+  hide: () => void;
+  isVisible: () => boolean;
+  playMotion: (index: number) => boolean;
+  playTag: (tag: string) => boolean;
+  setExpression: (id: string | null) => void;
+  setMouth: (value: number) => void;
+  setGaze: (x: number, y: number) => void;
+  clearGaze: () => void;
+}
+
+export function createCubismAvatar(container: HTMLElement): CubismAvatar {
+  let app: AnyObj | null = null;
+  let model: AnyObj | null = null;
+  let loadedUrl: string | null = null;
+  let visible = false;
+  let mouth = 0;
+  let expression: string | null = null;
+  const exprValues = new Map<string, number>();
+  let gazeTarget: { x: number; y: number } | null = null;
+  const gaze = { x: 0, y: 0 };
+  let tagMotion: { id: string; startedAt: number } | null = null;
+  let resizeObserver: ResizeObserver | null = null;
+  let showChain: Promise<void> = Promise.resolve();
+
+  const fit = () => {
+    if (!app || !model) return;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    if (w <= 0 || h <= 0) return;
+    app.renderer.resize(w, h);
+    const mw = model.internalModel?.width || model.width || 1;
+    const mh = model.internalModel?.height || model.height || 1;
+    // 全身（上半身モデル含む）が収まるよう高さ基準で合わせる。
+    // 横がはみ出す狭い画面（スマホ）では幅基準へ切り替える。
+    const scale = Math.min((h * 0.98) / mh, (w * 0.98) / mw);
+    model.scale.set(scale);
+    model.position.set(w / 2, h / 2);
+  };
+
+  const applyParams = () => {
+    if (!model) return;
+    const core = model.internalModel?.coreModel;
+    if (!core?.setParameterValueById) return;
+    const set = (id: string, v: number) => {
+      try {
+        core.setParameterValueById(id, v);
+      } catch {
+        // モデルに無いパラメータは無視
+      }
+    };
+    // 表情は目標値へ滑らかに寄せる（瞬時切替だと顔が跳ぶ）
+    const targets = expression ? (EXPRESSIONS[expression] ?? {}) : {};
+    const keys = new Set([...Object.keys(targets), ...exprValues.keys()]);
+    for (const id of keys) {
+      const target = targets[id] ?? 0;
+      const cur = exprValues.get(id) ?? 0;
+      const next = cur + (target - cur) * 0.18;
+      if (Math.abs(target - next) < 0.005) {
+        if (target === 0) exprValues.delete(id);
+        else exprValues.set(id, target);
+        set(id, target);
+      } else {
+        exprValues.set(id, next);
+        set(id, next);
+      }
+    }
+    // 視線追従（目玉＋顔の向きを少し）
+    const gt = gazeTarget ?? { x: 0, y: 0 };
+    gaze.x += (gt.x - gaze.x) * 0.14;
+    gaze.y += (gt.y - gaze.y) * 0.14;
+    // 視線は毎フレーム適用する（0へ戻る過程で凍結させない）。
+    // 頷き等のタグ動作は視線の角度へ加算する。
+    const offsets: Record<string, number> = {
+      ParamEyeBallX: gaze.x,
+      ParamEyeBallY: gaze.y,
+      ParamAngleX: gaze.x * 18,
+      ParamAngleY: gaze.y * 12,
+    };
+    if (tagMotion) {
+      const def = TAG_MOTIONS[tagMotion.id];
+      const t = (performance.now() - tagMotion.startedAt) / def.ms;
+      if (t >= 1) {
+        tagMotion = null;
+      } else {
+        for (const [id, v] of Object.entries(def.apply(t))) {
+          offsets[id] = (offsets[id] ?? 0) + v;
+        }
+      }
+    }
+    for (const [id, v] of Object.entries(offsets)) set(id, v);
+    // 口パクは最後に上書きする（表情・モーションに潰されないように）
+    set("ParamMouthOpenY", Math.max(0, Math.min(1, mouth)));
+  };
+
+  const destroyModel = () => {
+    if (model) {
+      try {
+        model.destroy({ children: true, texture: true, baseTexture: true });
+      } catch {
+        // 破棄失敗は表示切替を止めない
+      }
+      model = null;
+      loadedUrl = null;
+    }
+  };
+
+  const showImpl = async (modelUrl: string) => {
+      const PIXI = await loadRuntime(import.meta.env.BASE_URL);
+      if (!app) {
+        app = new PIXI.Application({
+          resizeTo: container,
+          backgroundAlpha: 0,
+          antialias: true,
+          // 内蔵GPU前提で解像度を抑える（既存ビューアと同じ上限）
+          resolution: Math.min(window.devicePixelRatio || 1, 1.5),
+          autoDensity: true,
+        });
+        container.appendChild((app as AnyObj).view as HTMLCanvasElement);
+        resizeObserver = new ResizeObserver(fit);
+        resizeObserver.observe(container);
+      }
+      if (loadedUrl !== modelUrl || !model) {
+        const loaded = await PIXI.live2d.Live2DModel.from(modelUrl, {
+          autoInteract: false,
+        });
+        destroyModel();
+        model = loaded;
+        loadedUrl = modelUrl;
+        loaded.anchor?.set?.(0.5, 0.5);
+        loaded.internalModel?.on?.("beforeModelUpdate", applyParams);
+        (app as AnyObj).stage.addChild(loaded);
+      }
+      container.classList.remove("hidden");
+      visible = true;
+      (app as AnyObj).ticker.start();
+      fit();
+  };
+
+  return {
+    show(modelUrl: string) {
+      // 並行呼び出しで Application が重複生成されないよう直列化する
+      const run = showChain.then(() => showImpl(modelUrl));
+      showChain = run.catch(() => {});
+      return run;
+    },
+    hide() {
+      visible = false;
+      container.classList.add("hidden");
+      // 隠れている間は描画を止める（内蔵GPU対策。既存モーション再生と同じ方針）
+      app?.ticker.stop();
+      mouth = 0;
+      tagMotion = null;
+      expression = null;
+      exprValues.clear();
+      gazeTarget = null;
+      gaze.x = 0;
+      gaze.y = 0;
+    },
+    isVisible: () => visible,
+    playMotion(index: number) {
+      if (!model || !visible) return false;
+      try {
+        // 優先度2（通常）。idle の自動再生より優先される
+        const p = model.motion("", index, 2) as Promise<unknown> | undefined;
+        p?.catch?.(() => {});
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    playTag(tag: string) {
+      if (!model || !visible || !TAG_MOTIONS[tag]) return false;
+      tagMotion = { id: tag, startedAt: performance.now() };
+      return true;
+    },
+    setExpression(id: string | null) {
+      expression = id && EXPRESSIONS[id] ? id : null;
+    },
+    setMouth(value: number) {
+      mouth = value;
+    },
+    setGaze(x: number, y: number) {
+      gazeTarget = { x, y };
+    },
+    clearGaze() {
+      gazeTarget = null;
+    },
+  };
+}
