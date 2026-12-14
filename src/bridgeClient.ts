@@ -21,6 +21,8 @@ export interface BridgeCallbacks {
     current: string | null,
     avatars: { id: string; label: string }[],
   ) => void;
+  /** スマホのネイティブ再生が実際に始まった通知（口パク同期用）。 */
+  onPlaybackStarted?: (seq: number) => void;
 }
 
 interface ChannelItem {
@@ -645,6 +647,12 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
       };
       callbacks.onAvatarChanged?.(data.current ?? null, data.avatars ?? []);
       updateBadge();
+    });
+
+    es.addEventListener("playback_started", (ev) => {
+      markEventReceived();
+      const data = JSON.parse((ev as MessageEvent).data) as { seq?: number };
+      if (typeof data.seq === "number") callbacks.onPlaybackStarted?.(data.seq);
     });
 
     es.addEventListener("stop", () => {

@@ -536,15 +536,21 @@ body.embed-phone #hud-top {
 
 #avatar-motion-overlay {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
-  height: 100%;
-  aspect-ratio: 1 / 2;
-  max-width: 100%;
+  transform: translate(-50%, -50%);
+  /* 表示矩形（width/height）は avatarMotions.ts が Live2D 側の
+     framing と同じ計算で設定する。ここで height:100% にすると
+     モーション時だけ倍率が変わって見える。 */
   pointer-events: none;
   z-index: 5;
+  visibility: visible;
+}
+/* モーション再生中は Live2D キャンバスを隠す。腕消し土台は
+   透明PNGなので、下の立ち絵が透けると二重描画になる。
+   visibility ならレイアウトと ResizeObserver は生き続ける。 */
+body.motion-playing #stage {
+  visibility: hidden;
 }
 #avatar-motion-overlay.hidden { display: none; }
 #avatar-motion-overlay img { position: absolute; }

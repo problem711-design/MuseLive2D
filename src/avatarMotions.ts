@@ -109,6 +109,44 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     }
   };
 
+  // オーバーレイの表示矩形を Live2D 側の framing（main.ts frame()）と
+  // 同じ計算で合わせる。Live2D はモデル高さの 1.05 倍・幅の 1.06 倍を
+  // 最小の表示範囲として余白付きで収めるため、オーバーレイを画面高
+  // 100% で出すとモーション時だけ約5%アップして見える。スマホの
+  // ような狭い画面では幅制限で縦横比まで崩れるので、矩形そのものを
+  // ここで決める（CSS の height:100% + aspect-ratio には頼らない）。
+  const layoutOverlay = () => {
+    if (!decl || !overlay) return;
+    const parent = overlay.parentElement;
+    const w = parent?.clientWidth ?? window.innerWidth;
+    const h = parent?.clientHeight ?? window.innerHeight;
+    const mw = decl.stage.width;
+    const mh = decl.stage.height;
+    if (w <= 0 || h <= 0 || mw <= 0 || mh <= 0) return;
+    const aspect = w / h;
+    let vh = mh * 1.05;
+    let vw = vh * aspect;
+    if (vw < mw * 1.06) {
+      vw = mw * 1.06;
+      vh = vw / aspect;
+    }
+    overlay.style.width = `${(mw / vw) * w}px`;
+    overlay.style.height = `${(mh / vh) * h}px`;
+  };
+  // Live2D 側と同じくコンテナのサイズ変更に追従する（パネル開閉等、
+  // ウィンドウサイズが変わらないレイアウト変更でも矩形を合わせ直す）
+  if (overlay.parentElement && typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(layoutOverlay).observe(overlay.parentElement);
+  } else {
+    window.addEventListener("resize", layoutOverlay);
+  }
+
+  // 再生中は Live2D キャンバスを隠す。腕消し土台は透明PNGなので、
+  // 下の立ち絵（腕あり）が透けて二重描画になるため。
+  const setStageHidden = (hidden: boolean) => {
+    document.body.classList.toggle("motion-playing", hidden);
+  };
+
   async function play(motionId: string): Promise<boolean> {
     const resolved = resolve(motionId);
     if (!resolved || !decl || !overlay || !baseImg || !frameA || !frameB) return false;
@@ -117,33 +155,52 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     // 前回再生の最終フレームが残らないよう開始前にリセットする
     resetFrames();
     baseImg.src = `${baseUrl}avatars/${decl.id}/${decl.baseNoArms}`;
-    await decodeReady(baseImg);
+    try {
+      await decodeReady(baseImg);
+    } catch {
+      // 前モーションの後片付けが割り込みで省略されている場合に備え、
+      // 現行トークンならステージ表示を復帰させる
+      if (token === playToken) {
+        overlay.classList.add("hidden");
+        setStageHidden(false);
+        resetFrames();
+      }
+      return true;
+    }
     if (token !== playToken) return true;
+    layoutOverlay();
     overlay.classList.remove("hidden");
-    const frameMs = motion.frameMs ?? 120;
-    const seq = [...motion.frames, ...[...motion.frames].reverse().slice(1)];
-    let front = frameA;
-    let back = frameB;
-    for (let i = 0; i < seq.length; i++) {
-      if (token !== playToken) return true;
-      place(back, seq[i]);
-      await decodeReady(back);
-      if (token !== playToken) return true;
-      back.style.transition = "none";
-      back.style.opacity = "1";
-      back.style.zIndex = "1";
-      front.style.zIndex = "2";
-      front.style.transition = `opacity ${Math.min(85, frameMs)}ms linear`;
-      front.style.opacity = "0";
-      [front, back] = [back, front];
-      const isHold = i === motion.frames.length - 1;
-      await wait(isHold ? (motion.holdMs ?? 600) : frameMs);
+    setStageHidden(true);
+    try {
+      const frameMs = motion.frameMs ?? 120;
+      const seq = [...motion.frames, ...[...motion.frames].reverse().slice(1)];
+      let front = frameA;
+      let back = frameB;
+      for (let i = 0; i < seq.length; i++) {
+        if (token !== playToken) return true;
+        place(back, seq[i]);
+        await decodeReady(back);
+        if (token !== playToken) return true;
+        back.style.transition = "none";
+        back.style.opacity = "1";
+        back.style.zIndex = "1";
+        front.style.zIndex = "2";
+        front.style.transition = `opacity ${Math.min(85, frameMs)}ms linear`;
+        front.style.opacity = "0";
+        [front, back] = [back, front];
+        const isHold = i === motion.frames.length - 1;
+        await wait(isHold ? (motion.holdMs ?? 600) : frameMs);
+      }
+      return true;
+    } finally {
+      // 例外時もキャンバスを非表示のまま残さない。後続の再生に
+      // 置き換わっている（token が古い）場合は後続側が管理する。
+      if (token === playToken) {
+        overlay.classList.add("hidden");
+        setStageHidden(false);
+        resetFrames();
+      }
     }
-    if (token === playToken) {
-      overlay.classList.add("hidden");
-      resetFrames();
-    }
-    return true;
   }
 
   const preload = (d: AvatarDecl) => {
@@ -175,6 +232,7 @@ export async function initAvatarMotions(): Promise<AvatarMotions> {
     decl = loaded;
     playToken++; // 再生中の旧アバターのモーションを止める
     overlay?.classList.add("hidden");
+    setStageHidden(false);
     resetFrames();
     preload(decl);
     if (selectEl) {

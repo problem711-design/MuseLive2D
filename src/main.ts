@@ -973,13 +973,43 @@ async function main() {
   window.addEventListener("keydown", unlockVoiceAudio, true);
   audioUnlockBtn?.addEventListener("click", unlockVoiceAudio);
 
+  // スマホ宛て再生の開始通知待ち。ビューア（WebView）の無音口パクを
+  // スマホのネイティブ再生開始に合わせるための待ち合わせ。
+  // 通知が先に届いた場合は seq を覚えておき、待ちに入ったら即進む。
+  const playbackStartedSeqs = new Set<number>();
+  const playbackWaiters = new Map<number, () => void>();
+  function notePlaybackStarted(seq: number) {
+    playbackStartedSeqs.add(seq);
+    if (playbackStartedSeqs.size > 64) {
+      const oldest = playbackStartedSeqs.values().next().value;
+      if (oldest !== undefined) playbackStartedSeqs.delete(oldest);
+    }
+    playbackWaiters.get(seq)?.();
+    playbackWaiters.delete(seq);
+  }
+  function waitPlaybackStarted(seq: number, timeoutMs: number): Promise<void> {
+    // ヒットしたら消費する。ブリッジ再起動で seq が振り直された時に
+    // 旧セッションの記録で誤ヒットして口パクが先行するのを防ぐ。
+    if (playbackStartedSeqs.delete(seq)) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        playbackWaiters.delete(seq);
+        resolve();
+      }, timeoutMs);
+      playbackWaiters.set(seq, () => {
+        window.clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+
   function playBridgeSpeak(item: SpeakEventData, hasMore: () => boolean): Promise<void> {
     return new Promise((resolve) => {
       if (voice.playing) stopVoice("manual");
       const mySeq = ++voicePlaySeq;
-      applySpeakState(item);
 
       if (!item.wav_url) {
+        applySpeakState(item);
         window.setTimeout(() => {
           if (!hasMore() && mySeq === voicePlaySeq) stopVoice("ended");
           resolve();
@@ -1001,6 +1031,15 @@ async function main() {
             if (item.target === "pc") {
               updateAudioUnlockHint(true);
             }
+            if (item.target === "phone") {
+              // 無音口パクのフォールバックでも再生開始通知に合わせる
+              await waitPlaybackStarted(item.seq, 5000);
+              if (mySeq !== voicePlaySeq) {
+                resolve();
+                return;
+              }
+            }
+            applySpeakState(item);
             const fallbackMs = Math.min(3500, Math.max(1200, item.text.length * 120));
             window.setTimeout(() => {
               if (!hasMore() && mySeq === voicePlaySeq) stopVoice("ended");
@@ -1016,6 +1055,16 @@ async function main() {
           if (mySeq !== voicePlaySeq) {
             resolve();
             return;
+          }
+          if (item.target === "phone") {
+            // スマホのネイティブ再生開始通知を待ってから口パク・表情・
+            // モーションを始める。通知が来ない場合（旧アプリ等）は
+            // タイムアウトで従来通り開始し、キューを詰まらせない。
+            await waitPlaybackStarted(item.seq, 5000);
+            if (mySeq !== voicePlaySeq) {
+              resolve();
+              return;
+            }
           }
           const src = ctx.createBufferSource();
           src.buffer = buf;
@@ -1074,6 +1123,9 @@ async function main() {
             Math.max(2000, Math.ceil((buf.duration / playbackSpeed + 1.5) * 1000)),
           );
           voice.startedAtCtx = ctx.currentTime;
+          // 表情・モーション・ポーズは音声再生開始の直前に適用する。
+          // speak到着時点で適用すると fetch/decode の分だけ先行する。
+          applySpeakState(item);
           src.start();
         } catch {
           if (!hasMore()) stopVoice("ended");
@@ -1086,7 +1138,14 @@ async function main() {
   let thinkingPrevPose: PoseId | null | undefined = undefined;
   initBridgeUI({
     onSpeak: (item, hasMore) => playBridgeSpeak(item, hasMore),
-    onStop: () => stopVoice("manual"),
+    onStop: () => {
+      stopVoice("manual");
+      // 再生開始待ちでキューを塞がないよう全て起こす（seq不一致で破棄される）
+      for (const wake of playbackWaiters.values()) wake();
+      playbackWaiters.clear();
+      playbackStartedSeqs.clear();
+    },
+    onPlaybackStarted: (seq) => notePlaybackStarted(seq),
     onAvatarChanged: (current, avatars) => {
       avatarMotions.applyRemoteAvatar(current, avatars);
     },

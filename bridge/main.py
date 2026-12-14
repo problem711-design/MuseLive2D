@@ -1008,6 +1008,23 @@ async def phone_heartbeat(request: Request, authorization: str | None = Header(d
     return {"ok": True, **router.snapshot(), "jiritsu": _jiritsu_snapshot()}
 
 
+@phone_app.post("/api/playback_started")
+async def phone_playback_started(request: Request, authorization: str | None = Header(default=None)):
+    # スマホのネイティブ再生が実際に始まった通知。WebView側ビューアは
+    # これを受けて口パク・表情・モーションを開始し、音声と同期させる
+    # （speak到着時点で始めるとダウンロード分だけ口パクが先行する）。
+    _require_phone_auth(request, authorization)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    seq = body.get("seq") if isinstance(body, dict) else None
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq <= 0:
+        return JSONResponse({"ok": False, "error": "seq required"}, status_code=400)
+    await broker.broadcast("playback_started", {"seq": seq})
+    return {"ok": True}
+
+
 @phone_app.get("/api/events")
 async def phone_events(
     request: Request,
