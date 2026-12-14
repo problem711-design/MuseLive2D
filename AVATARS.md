@@ -89,6 +89,9 @@ base64デコードして同名の `.png` に書き出すこと。素材を差し
 本物の Live2D Cubism モデル（.moc3）もアバターとして切り替えられる。
 宣言は `kind: "cubism"` と `model`（model3.json への相対パス）を持ち、
 モーションはフレームの代わりに `cubismIndex`（model3.json 内の通し番号）で宣言する。
+待機モーションは `idleMotion`（motions のキー）で宣言し、モーション終了後と
+表示開始時にそこへ戻す（省略時は `idle` / `*-idle` を探す）。model3.json に
+待機グループ "Idle" が無いモデルは、これが無いと終了時のポーズで止まる。
 表示は PixiJS + pixi-live2d-display（MIT）を CDN から遅延読み込みする。
 Cubism Core は Live2D 社のプロプライエタリ・ランタイムのため
 リポジトリへ同梱せず、公式 CDN（cubism.live2d.com）から読み込む。

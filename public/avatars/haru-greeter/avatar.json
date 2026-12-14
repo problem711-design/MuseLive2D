@@ -4,6 +4,7 @@
  "label": "ハル（受付）",
  "kind": "cubism",
  "model": "runtime/haru_greeter_t05.model3.json",
+ "idleMotion": "haru-idle",
  "stage": {
   "width": 1000,
   "height": 1000

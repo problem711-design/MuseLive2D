@@ -120,8 +120,10 @@ const TAG_MOTIONS: Record<
 };
 
 export interface CubismAvatar {
-  /** モデルを読み込んで表示する。失敗時は例外（呼び出し側で従来アバター維持）。 */
-  show: (modelUrl: string) => Promise<void>;
+  /** モデルを読み込んで表示する。失敗時は例外（呼び出し側で従来アバター維持）。
+   * idleIndex は待機モーションの通し番号。モーション終了後と表示開始時に
+   * これを再生してニュートラルへ戻す（省略時は戻し先なし）。 */
+  show: (modelUrl: string, idleIndex?: number | null) => Promise<void>;
   hide: () => void;
   isVisible: () => boolean;
   playMotion: (index: number) => boolean;
@@ -143,6 +145,8 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
   let gazeTarget: { x: number; y: number } | null = null;
   const gaze = { x: 0, y: 0 };
   let tagMotion: { id: string; startedAt: number } | null = null;
+  let idleIndex: number | null = null;
+  let idleAttemptAt = 0;
   let resizeObserver: ResizeObserver | null = null;
   let showChain: Promise<void> = Promise.resolve();
 
@@ -161,8 +165,41 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     model.position.set(w / 2, h / 2);
   };
 
+  // モーション終了後に待機モーションへ戻す。
+  // ハルの model3.json は全モーションが無名グループ "" に入っていて、
+  // ライブラリ標準の待機グループ "Idle" が無いため、終了後は最終ポーズの
+  // パラメータが残ったまま止まる（2026-12-14 実機観測）。
+  // 待機モーションを優先度1で再生し直すことでニュートラルへ戻す。
+  // 失敗時（素材欠落等）に毎フレーム再試行しないよう間隔を空ける。
+  const ensureIdle = () => {
+    if (!model || !visible || idleIndex === null) return;
+    const state = model.internalModel?.motionManager?.state;
+    if (!state) return;
+    // 何か再生中・予約中なら触らない（グループ名 "" は falsy なので
+    // undefined との比較で判定する）
+    if (state.currentPriority !== 0) return;
+    if (state.reservedGroup !== undefined) return;
+    if (state.reservedIdleGroup !== undefined) return;
+    const now = performance.now();
+    if (now - idleAttemptAt < 2000) return;
+    idleAttemptAt = now;
+    const target = model;
+    const idx = idleIndex;
+    // モデル更新の途中（beforeModelUpdate）でマネージャを触らない
+    queueMicrotask(() => {
+      if (model !== target || !visible) return;
+      try {
+        const p = target.motion("", idx, 1) as Promise<unknown> | undefined;
+        p?.catch?.(() => {});
+      } catch {
+        // 戻せなくても表示は続ける。次の試行は間隔を空けてから
+      }
+    });
+  };
+
   const applyParams = () => {
     if (!model) return;
+    ensureIdle();
     const core = model.internalModel?.coreModel;
     if (!core?.setParameterValueById) return;
     const set = (id: string, v: number) => {
@@ -228,7 +265,9 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     }
   };
 
-  const showImpl = async (modelUrl: string) => {
+  const showImpl = async (modelUrl: string, idle?: number | null) => {
+      idleIndex = typeof idle === "number" ? idle : null;
+      idleAttemptAt = 0;
       const PIXI = await loadRuntime(import.meta.env.BASE_URL);
       if (!app) {
         app = new PIXI.Application({
@@ -263,9 +302,9 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
   };
 
   return {
-    show(modelUrl: string) {
+    show(modelUrl: string, idle?: number | null) {
       // 並行呼び出しで Application が重複生成されないよう直列化する
-      const run = showChain.then(() => showImpl(modelUrl));
+      const run = showChain.then(() => showImpl(modelUrl, idle));
       showChain = run.catch(() => {});
       return run;
     },
@@ -286,8 +325,11 @@ export function createCubismAvatar(container: HTMLElement): CubismAvatar {
     playMotion(index: number) {
       if (!model || !visible) return false;
       try {
-        // 優先度2（通常）。idle の自動再生より優先される
-        const p = model.motion("", index, 2) as Promise<unknown> | undefined;
+        // 待機モーション自体は優先度1、それ以外は優先度2（通常）。
+        // 終了後は ensureIdle が待機へ戻す
+        const p = model.motion("", index, index === idleIndex ? 1 : 2) as
+          | Promise<unknown>
+          | undefined;
         p?.catch?.(() => {});
         return true;
       } catch {

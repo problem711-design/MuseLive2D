@@ -27,6 +27,9 @@ interface AvatarDecl {
   kind?: string;
   /** kind="cubism" の model3.json への相対パス */
   model?: string;
+  /** kind="cubism" の待機モーションID（motions のキー）。
+   * モーション終了後にここへ戻す。省略時は "idle" / "*-idle" を探す */
+  idleMotion?: string;
   stage: { width: number; height: number };
   base?: string;
   baseNoArms?: string;
@@ -332,7 +335,17 @@ export async function initAvatarMotions(
       }
       try {
         onStatus?.(`${loaded.label} を読み込み中…`);
-        await ctl.show(`${baseUrl}avatars/${loaded.id}/${loaded.model}`);
+        // 待機モーションの通し番号を渡す。終了後にニュートラルへ戻すため
+        const idleId =
+          loaded.idleMotion ??
+          Object.keys(loaded.motions).find(
+            (id) => id === "idle" || id.endsWith("-idle"),
+          );
+        const idleIdx = idleId ? loaded.motions[idleId]?.cubismIndex : undefined;
+        await ctl.show(
+          `${baseUrl}avatars/${loaded.id}/${loaded.model}`,
+          typeof idleIdx === "number" ? idleIdx : null,
+        );
       } catch (e) {
         onStatus?.(
           `${loaded.label} の読み込みに失敗しました（素材配置と回線を確認）: ${e instanceof Error ? e.message : String(e)}`,
