@@ -118,7 +118,7 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
   声の解決とチャンク分割だけを行う。応答 `{ok, preset, engine, avatar, display_text,
   chunks:[{display_text,speech_text,expression,motion,handL,handR,pose}]}`。
   外部生成（VM側合成）用。`turn_id` 重複排除は行わない。
-- `POST /api/speak-audio`（museのみ）: `{turn_id?, preset?, avatar?, chunks:[{display_text,
+- `POST /api/speak-audio`（museのみ）: `{turn_id?, subtitle_text?, preset?, avatar?, chunks:[{display_text,
   speech_text, wav_base64, expression?, motion?, handL?, handR?, pose?}]}`。
   外部生成済みWAV（チャンクごと0.1〜60秒・10MBまで、合計32MBまで、最大24チャンク）を
   再生キューへ入れる。再生速度は等倍固定（生成側で速度・感情を付ける）。

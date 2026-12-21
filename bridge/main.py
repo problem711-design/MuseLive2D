@@ -155,6 +155,9 @@ class AudioChunkRequest(BaseModel):
 
 class SpeakAudioRequest(BaseModel):
     turn_id: str | None = None
+    # 字幕の上書き。省略時はチャンク表示文の連結、空文字なら字幕を出さない
+    # （チャンクごとに分割投入する時の2件目以降用）
+    subtitle_text: str | None = None
     preset: str | None = None
     avatar: str | None = None
     chunks: list[AudioChunkRequest]
@@ -1243,14 +1246,18 @@ async def muse_speak_audio(req: SpeakAudioRequest, request: Request, authorizati
             duration,
         ))
     jiritsu.note_user_activity(time.monotonic())
-    await broker.broadcast(
-        "subtitle",
-        {
-            "turn_id": req.turn_id or str(uuid.uuid4()),
-            "role": "muse",
-            "text": "".join(c.display_text for c in req.chunks),
-        },
-    )
+    subtitle = req.subtitle_text
+    if subtitle is None:
+        subtitle = "".join(c.display_text for c in req.chunks)
+    if subtitle:
+        await broker.broadcast(
+            "subtitle",
+            {
+                "turn_id": req.turn_id or str(uuid.uuid4()),
+                "role": "muse",
+                "text": subtitle,
+            },
+        )
     await broker.enqueue_audio_chunks(items, preset_id, req.avatar)
     return {"ok": True, "chunks": len(items), "preset": preset_id or tts.current_preset_id}
 
