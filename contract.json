@@ -130,6 +130,16 @@
     "auth": "muse_token"
    },
    {
+    "method": "POST",
+    "path": "/api/speak-audio",
+    "auth": "muse_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/speak/prepare",
+    "auth": "muse_token"
+   },
+   {
     "method": "GET",
     "path": "/api/voice",
     "auth": "muse_token"

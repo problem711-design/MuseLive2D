@@ -136,8 +136,28 @@ async def _broadcast_voice_changed(current: str | None = None) -> None:
 class VoiceRegisterRequest(BaseModel):
     id: str
     label: str
-    wav_base64: str
+    # engine="external"（VM側生成）では参照WAV不要
+    wav_base64: str | None = None
+    engine: str | None = None
     role: dict[str, Any] | None = None
+
+
+class AudioChunkRequest(BaseModel):
+    display_text: str
+    speech_text: str
+    wav_base64: str
+    expression: str | None = None
+    motion: str | None = None
+    handL: str | None = None
+    handR: str | None = None
+    pose: str | None = None
+
+
+class SpeakAudioRequest(BaseModel):
+    turn_id: str | None = None
+    preset: str | None = None
+    avatar: str | None = None
+    chunks: list[AudioChunkRequest]
 
 
 def _validate_voice_id(preset_id: str) -> str:
@@ -149,19 +169,25 @@ def _validate_voice_id(preset_id: str) -> str:
     return preset_id
 
 
-def _decode_and_validate_wav(wav_base64: str) -> bytes:
+def _decode_and_validate_wav(
+    wav_base64: str,
+    *,
+    min_seconds: float = MIN_WAV_SECONDS,
+    max_seconds: float = MAX_WAV_SECONDS,
+    max_bytes: int = MAX_WAV_BYTES,
+) -> tuple[bytes, float]:
     b64 = wav_base64.strip()
     if b64.startswith("data:"):
         _, _, b64 = b64.partition(",")
-    max_b64_len = (MAX_WAV_BYTES * 4 // 3) + 64
+    max_b64_len = (max_bytes * 4 // 3) + 64
     if not b64 or len(b64) > max_b64_len:
         raise HTTPException(status_code=413, detail="WAV payload too large or empty")
     try:
         raw = base64.b64decode(b64, validate=True)
     except (binascii.Error, ValueError):
         raise HTTPException(status_code=400, detail="Invalid base64 encoding")
-    if len(raw) > MAX_WAV_BYTES:
-        raise HTTPException(status_code=413, detail="WAV exceeds 10MB limit")
+    if len(raw) > max_bytes:
+        raise HTTPException(status_code=413, detail="WAV payload too large")
     try:
         with wave.open(io.BytesIO(raw), "rb") as wf:
             nchannels = wf.getnchannels()
@@ -172,12 +198,12 @@ def _decode_and_validate_wav(wav_base64: str) -> bytes:
     if nchannels < 1 or framerate <= 0 or nframes <= 0:
         raise HTTPException(status_code=400, detail="Invalid WAV audio parameters")
     duration = nframes / float(framerate)
-    if duration < MIN_WAV_SECONDS or duration > MAX_WAV_SECONDS:
+    if duration < min_seconds or duration > max_seconds:
         raise HTTPException(
             status_code=400,
-            detail=f"WAV duration must be between {MIN_WAV_SECONDS}s and {MAX_WAV_SECONDS}s",
+            detail=f"WAV duration must be between {min_seconds}s and {max_seconds}s",
         )
-    return raw
+    return raw, duration
 
 
 class HeartbeatRequest(BaseModel):
@@ -203,7 +229,7 @@ IMPORTANT_EVENTS = {
 class Broker:
     def __init__(self) -> None:
         self.subscribers: dict[asyncio.Queue[tuple[str, dict[str, Any], int]], str] = {}
-        self.tts_queue: asyncio.Queue[tuple[int, UtteranceChunk, float, str | None, str | None]] = asyncio.Queue()
+        self.tts_queue: asyncio.Queue[tuple[int, UtteranceChunk, float, str | None, str | None, bytes | None, float | None]] = asyncio.Queue()
         self.seq = 0
         self.generation_id = 0
         self.recent_turns: deque[str] = deque(maxlen=100)
@@ -348,7 +374,27 @@ class Broker:
                 except asyncio.QueueEmpty:
                     break
             await self.tts_queue.put(
-                (gen, c, now, preset_id, avatar_id if idx == 0 else None)
+                (gen, c, now, preset_id, avatar_id if idx == 0 else None, None, None)
+            )
+
+    async def enqueue_audio_chunks(
+        self,
+        items: list[tuple[UtteranceChunk, bytes, float]],
+        preset_id: str | None = None,
+        avatar_id: str | None = None,
+    ) -> None:
+        """外部生成済み音声を、合成を経ずに再生キューへ入れる。"""
+        gen = self.generation_id
+        now = time.monotonic()
+        for idx, (c, wav_bytes, duration) in enumerate(items):
+            while self.tts_queue.qsize() >= MAX_TTS_QUEUE_SIZE:
+                try:
+                    self.tts_queue.get_nowait()
+                    self.tts_queue.task_done()
+                except asyncio.QueueEmpty:
+                    break
+            await self.tts_queue.put(
+                (gen, c, now, preset_id, avatar_id if idx == 0 else None, wav_bytes, duration)
             )
 
     async def stop_all(self) -> None:
@@ -377,7 +423,7 @@ class Broker:
 
     async def tts_worker(self) -> None:
         while True:
-            gen, chunk, enqueued_at, preset_id, avatar_id = await self.tts_queue.get()
+            gen, chunk, enqueued_at, preset_id, avatar_id, prebuilt_wav, prebuilt_duration = await self.tts_queue.get()
             self.tts_active = True
             try:
                 if gen != self.generation_id:
@@ -416,9 +462,13 @@ class Broker:
                 wav_name = f"utter_{seq}_{int(time.time() * 1000)}.wav"
                 wav_path = WAV_DIR / wav_name
                 await self.broadcast("status", {"state": "speaking"})
-                synth_task = asyncio.create_task(
-                    self._synthesize_with_retry(chunk.speech_text, wav_path, preset_id)
-                )
+                if prebuilt_wav is not None:
+                    wav_path.write_bytes(prebuilt_wav)
+                    synth_task = asyncio.create_task(asyncio.sleep(0))
+                else:
+                    synth_task = asyncio.create_task(
+                        self._synthesize_with_retry(chunk.speech_text, wav_path, preset_id)
+                    )
                 self._synth_task = synth_task
                 try:
                     await synth_task
@@ -431,10 +481,13 @@ class Broker:
                 # ブリッジは実再生完了を知らないため、文字数から再生時間を
                 # 見積もって「再生中」扱いにする（自立モードの割り込み防止。
                 # スマホはheartbeatのplaying申告でも補う）。
-                est_sec = min(
-                    90.0,
-                    len(chunk.speech_text) / 5.5 / max(0.5, cfg.playback_speed) + 1.5,
-                )
+                if prebuilt_duration is not None:
+                    est_sec = min(90.0, prebuilt_duration + 0.5)
+                else:
+                    est_sec = min(
+                        90.0,
+                        len(chunk.speech_text) / 5.5 / max(0.5, cfg.playback_speed) + 1.5,
+                    )
                 self.speaking_until = max(
                     time.monotonic(), self.speaking_until
                 ) + est_sec
@@ -452,7 +505,7 @@ class Broker:
                         "pose": chunk.pose,
                         "target": target,
                         "expires_at": time.time() + cfg.speak_event_ttl_sec,
-                        "playback_speed": cfg.playback_speed,
+                        "playback_speed": 1.0 if prebuilt_wav is not None else cfg.playback_speed,
                     },
                 )
             except asyncio.CancelledError:
@@ -1103,6 +1156,105 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
 
 
 
+@muse_app.post("/api/speak/prepare")
+async def muse_speak_prepare(req: SpeakRequest, request: Request, authorization: str | None = Header(default=None)):
+    """外部生成用: 声の解決とチャンク分割だけを行い、合成・再生はしない。
+
+    VM側が返ったチャンクごとに音声を生成し、/api/speak-audio へ渡す。
+    turn_id の重複排除は最終投入（speak-audio）側で行う。
+    """
+    _require_muse_auth(request, authorization)
+    if len(req.text.encode("utf-8")) > 120 * 1024:
+        raise HTTPException(status_code=413, detail="Text too large")
+    text = req.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Empty text")
+    display_text, chunks = build_utterances(
+        text,
+        tts_mode="full",
+        default_expression=req.expression,
+        default_motion=req.motion,
+        default_handL=req.handL,
+        default_handR=req.handR,
+        default_pose=req.pose,
+        extra_motion_ids=avatar_store.declared_motion_ids(),
+        extra_expression_ids=avatar_store.declared_expression_ids(),
+    )
+    binding = resolve_chat_voice(cfg, req.chat_id, req.chat_name)
+    preset_id = tts.current_preset_id
+    avatar_id = None
+    if binding:
+        if binding["preset"] in tts.valid_preset_ids():
+            preset_id = binding["preset"]
+        avatar_id = binding.get("avatar")
+    preset_entry = next((p for p in cfg.voice_presets if p.get("id") == preset_id), {})
+    return {
+        "ok": True,
+        "preset": preset_id,
+        "engine": preset_entry.get("engine"),
+        "avatar": avatar_id,
+        "display_text": display_text,
+        "chunks": [
+            {
+                "display_text": c.display_text,
+                "speech_text": c.speech_text,
+                "expression": c.expression,
+                "motion": c.motion,
+                "handL": c.handL,
+                "handR": c.handR,
+                "pose": c.pose,
+            }
+            for c in chunks
+        ],
+    }
+
+
+@muse_app.post("/api/speak-audio")
+async def muse_speak_audio(req: SpeakAudioRequest, request: Request, authorization: str | None = Header(default=None)):
+    """外部生成済み音声（チャンクごとのWAV）を受け取り再生キューへ入れる。"""
+    _require_muse_auth(request, authorization)
+    if broker.seen_turn(req.turn_id):
+        return {"ok": True, "deduped": True}
+    if not req.chunks or len(req.chunks) > MAX_TTS_QUEUE_SIZE:
+        raise HTTPException(status_code=400, detail="chunks must be 1-24")
+    preset_id = req.preset if req.preset in tts.valid_preset_ids() else None
+    items: list[tuple[UtteranceChunk, bytes, float]] = []
+    total_bytes = 0
+    for c in req.chunks:
+        if len(c.speech_text.encode("utf-8")) > 8192 or len(c.display_text.encode("utf-8")) > 8192:
+            raise HTTPException(status_code=413, detail="Chunk text too large")
+        wav_bytes, duration = _decode_and_validate_wav(
+            c.wav_base64, min_seconds=0.1, max_seconds=60.0, max_bytes=MAX_WAV_BYTES
+        )
+        total_bytes += len(wav_bytes)
+        if total_bytes > 32 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Audio payload too large")
+        items.append((
+            UtteranceChunk(
+                display_text=c.display_text,
+                speech_text=c.speech_text,
+                expression=c.expression,
+                motion=c.motion,
+                handL=c.handL,
+                handR=c.handR,
+                pose=c.pose,
+            ),
+            wav_bytes,
+            duration,
+        ))
+    jiritsu.note_user_activity(time.monotonic())
+    await broker.broadcast(
+        "subtitle",
+        {
+            "turn_id": req.turn_id or str(uuid.uuid4()),
+            "role": "muse",
+            "text": "".join(c.display_text for c in req.chunks),
+        },
+    )
+    await broker.enqueue_audio_chunks(items, preset_id, req.avatar)
+    return {"ok": True, "chunks": len(items), "preset": preset_id or tts.current_preset_id}
+
+
 @muse_app.get("/api/voice")
 async def muse_get_voice(request: Request, authorization: str | None = Header(default=None)):
     _require_muse_auth(request, authorization)
@@ -1133,16 +1285,28 @@ async def muse_register_voice(req: VoiceRegisterRequest, request: Request, autho
         role = validate_role(req.role)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-    wav_bytes = _decode_and_validate_wav(req.wav_base64)
+    if req.engine not in (None, "external"):
+        raise HTTPException(status_code=400, detail="engine must be external or omitted")
+    wav_bytes = None
+    if req.engine == "external":
+        if req.wav_base64:
+            raise HTTPException(status_code=400, detail="external preset takes no wav_base64")
+    else:
+        if not req.wav_base64:
+            raise HTTPException(status_code=400, detail="wav_base64 is required")
+        wav_bytes, _duration = _decode_and_validate_wav(req.wav_base64)
     async with _voice_lock:
-        VOICES_DIR.mkdir(parents=True, exist_ok=True)
-        dest = (VOICES_DIR / f"{preset_id}.wav").resolve()
-        if dest.parent != VOICES_DIR.resolve():
-            raise HTTPException(status_code=400, detail="Invalid voice file path")
-        tmp_wav = dest.with_name(dest.name + ".tmp")
-        tmp_wav.write_bytes(wav_bytes)
-        tmp_wav.replace(dest)
+        if wav_bytes is not None:
+            VOICES_DIR.mkdir(parents=True, exist_ok=True)
+            dest = (VOICES_DIR / f"{preset_id}.wav").resolve()
+            if dest.parent != VOICES_DIR.resolve():
+                raise HTTPException(status_code=400, detail="Invalid voice file path")
+            tmp_wav = dest.with_name(dest.name + ".tmp")
+            tmp_wav.write_bytes(wav_bytes)
+            tmp_wav.replace(dest)
         new_entry: dict[str, Any] = {"id": preset_id, "label": label}
+        if req.engine == "external":
+            new_entry["engine"] = "external"
         if role is not None:
             new_entry["role"] = role
         # 再登録でrole省略時は既存roleを引き継ぐ（upsert側で処理）

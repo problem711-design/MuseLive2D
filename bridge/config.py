@@ -259,6 +259,12 @@ class BridgeSecrets:
 
 def normalize_engine_fields(entry: dict[str, Any]) -> None:
     """presetの engine/speaker_id/credit を検証して正規化する（不正は落とす）。"""
+    if entry.get("engine") == "external":
+        # 外部生成（VM側で合成し音声を受け取る）プリセット。
+        # 参照音声はブリッジに置かない。
+        entry.pop("speaker_id", None)
+        entry.pop("credit", None)
+        return
     if entry.get("engine") != "voicevox":
         entry.pop("engine", None)
         entry.pop("speaker_id", None)

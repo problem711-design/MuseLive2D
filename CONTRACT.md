@@ -69,6 +69,8 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 | メソッド | パス | 認証 |
 |---|---|---|
 | POST | `/api/speak` | muse_token |
+| POST | `/api/speak/prepare` | muse_token |
+| POST | `/api/speak-audio` | muse_token |
 | GET | `/api/voice` | muse_token |
 | POST | `/api/voice` | muse_token |
 | POST | `/api/voice/register` | muse_token |
@@ -112,8 +114,19 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
   `credit`（例 `VOICEVOX:ずんだもん`）を選択中は表示する。
   phone面では role を `{id,version,label}` に絞る（tone等は渡さない）。
   `POST /api/voice` は `{preset}` → `{ok, current, presets, role}`＋`voice_changed` 配信。
+- `POST /api/speak/prepare`（museのみ）: `/api/speak` と同じ入力で、合成・再生せず
+  声の解決とチャンク分割だけを行う。応答 `{ok, preset, engine, avatar, display_text,
+  chunks:[{display_text,speech_text,expression,motion,handL,handR,pose}]}`。
+  外部生成（VM側合成）用。`turn_id` 重複排除は行わない。
+- `POST /api/speak-audio`（museのみ）: `{turn_id?, preset?, avatar?, chunks:[{display_text,
+  speech_text, wav_base64, expression?, motion?, handL?, handR?, pose?}]}`。
+  外部生成済みWAV（チャンクごと0.1〜60秒・10MBまで、合計32MBまで、最大24チャンク）を
+  再生キューへ入れる。再生速度は等倍固定（生成側で速度・感情を付ける）。
+  応答 `{ok, chunks, preset}`、`turn_id` 重複は `{ok, deduped:true}`。
 - `POST /api/voice/register`（museのみ）: `{id,label,wav_base64,role?}`。
   id は `^[a-z0-9-]{1,32}$`、WAV 1〜30秒・10MBまで、内蔵プリセット上書き不可（409）。
+  `engine:"external"` の場合は `wav_base64` 不要（参照音声はVM側に置き、ブリッジは
+  名前・表示・ロールだけを持つ）。声の追加・差し替えはVM側登録のみで完結する。
   `DELETE /api/voice/{preset_id}`（museのみ）: 内蔵・使用中は削除不可。
 - `GET /api/avatars` → `{current, avatars:[{id,label,motions:[id...],fallbacks}]}`。
   `POST /api/avatar` は `{avatar}` → `{ok, current, avatars}`＋`avatar_changed` 配信。
