@@ -933,7 +933,9 @@ async function main() {
   void loadLines();
 
   // ---- bridge SSE playback (stage 4) ----
+  let tempAvatarRestoreTimer: ReturnType<typeof setTimeout> | null = null;
   function applySpeakState(item: SpeakEventData) {
+    if (tempAvatarRestoreTimer !== null) { clearTimeout(tempAvatarRestoreTimer); tempAvatarRestoreTimer = null; }
     if (avatarMotions.isCubism()) {
       if (item.expression != null) {
         avatarMotions.setCubismExpression(
@@ -1141,6 +1143,11 @@ async function main() {
 
       (async () => {
         try {
+          await avatarMotions.applyTemporaryAvatar(item.avatar ?? null);
+          if (mySeq !== voicePlaySeq) {
+            done();
+            return;
+          }
           const ctx = ensureVoiceContext();
           if (ctx.state === "suspended") {
             await Promise.race([
@@ -1280,8 +1287,19 @@ async function main() {
   let thinkingPrevPose: PoseId | null | undefined = undefined;
   initBridgeUI({
     onSpeak: (item, hasMore) => playBridgeSpeak(item, hasMore),
+    onSpeakQueueDrained: () => {
+      // チャンク合成が再生より遅い場合のちらつき防止: 猶予内に次の発話が
+      // 来たら戻さない（applySpeakState 側でタイマーを解除する）
+      if (tempAvatarRestoreTimer !== null) clearTimeout(tempAvatarRestoreTimer);
+      tempAvatarRestoreTimer = setTimeout(() => {
+        tempAvatarRestoreTimer = null;
+        void avatarMotions.applyTemporaryAvatar(null);
+      }, 2500);
+    },
     onStop: () => {
+      if (tempAvatarRestoreTimer !== null) { clearTimeout(tempAvatarRestoreTimer); tempAvatarRestoreTimer = null; }
       stopVoice("manual");
+      void avatarMotions.applyTemporaryAvatar(null);
       // 再生開始待ちでキューを塞がないよう全て起こす（seq不一致で破棄される）
       for (const wake of playbackWaiters.values()) wake();
       playbackWaiters.clear();

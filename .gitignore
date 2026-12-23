@@ -34,6 +34,9 @@ bridge/approval_log.jsonl
 # Current avatar selection (user state)
 bridge/avatar_state.json
 
+# Chat resident registry (user chat names & bindings)
+bridge/chat_residents.json
+
 # Live2D official sample model materials (local placement only, no redistribution)
 public/avatars/haru-greeter/runtime/
 public/avatars/zundamon/runtime/

@@ -11,10 +11,14 @@ export interface SpeakEventData {
   target: "pc" | "phone" | "none";
   expires_at?: number;
   playback_speed?: number;
+  avatar?: string | null;
+  preset?: string | null;
+  chat_id?: string | null;
 }
 
 export interface BridgeCallbacks {
   onSpeak: (item: SpeakEventData, hasMore: () => boolean) => Promise<void>;
+  onSpeakQueueDrained?: () => void;
   onStop: () => void;
   onStatusChange?: (state: string) => void;
   onAvatarChanged?: (
@@ -361,11 +365,15 @@ export function initBridgeUI(callbacks: BridgeCallbacks) {
         currentStatus = "idle";
         updateBadge();
         callbacks.onStatusChange?.("idle");
+        callbacks.onSpeakQueueDrained?.();
         const bubbleText = bubbleTextEl.textContent ?? "";
         if (bubbleText) {
           showBubble(bubbleText, 8000);
         }
       } else {
+        if (myEpoch === queueEpoch && speakQueue.length === 0) {
+          callbacks.onSpeakQueueDrained?.();
+        }
         updateBadge();
       }
     }

@@ -88,6 +88,8 @@ export interface AvatarMotions {
   setCompare: (on: boolean) => Promise<boolean>;
   /** ブリッジの avatar_changed 通知を受けて表示アバターを切り替える。 */
   applyRemoteAvatar: (avatarId: string | null, avatars?: { id: string; label: string }[]) => void;
+  /** 再生中のみ一時表示アバターを切り替える（null で基準アバターへ戻す）。 */
+  applyTemporaryAvatar: (avatarId: string | null) => Promise<void>;
 }
 
 export async function initAvatarMotions(
@@ -113,6 +115,7 @@ export async function initAvatarMotions(
     playCubismTag: () => false,
     setCompare: async () => false,
     applyRemoteAvatar: () => {},
+    applyTemporaryAvatar: async () => {},
   };
   if (!overlay || !baseImg || !frameA || !frameB) return noop;
 
@@ -135,6 +138,8 @@ export async function initAvatarMotions(
   };
   const urlAvatar = new URLSearchParams(location.search).get("avatar");
   let decl: AvatarDecl | null = null;
+  let baseAvatarId: string | null = null;
+  let overrideAvatarId: string | null = null;
   let playToken = 0;
   let loadToken = 0;
 
@@ -409,7 +414,12 @@ export async function initAvatarMotions(
     }
   };
 
-  async function loadAvatar(avatarId: string) {
+  async function loadAvatar(avatarId: string, opts?: { temporary?: boolean }) {
+    const temporary = Boolean(opts?.temporary);
+    if (!temporary) {
+      baseAvatarId = avatarId;
+      overrideAvatarId = null;
+    }
     const token = ++loadToken;
     let loaded: AvatarDecl;
     try {
@@ -523,7 +533,9 @@ export async function initAvatarMotions(
         opt.textContent = decl.label ?? avatarId;
         selectEl.appendChild(opt);
       }
-      selectEl.value = avatarId;
+      if (!temporary) {
+        selectEl.value = avatarId;
+      }
     }
     renderChips(decl);
   }
@@ -543,6 +555,7 @@ export async function initAvatarMotions(
     urlAvatar && index.avatars.some((a) => a.id === urlAvatar)
       ? urlAvatar
       : index.avatars[0].id;
+  baseAvatarId = initial;
   // 初期読み込みは待たない。Cubism の CDN 読み込みで
   // ビューア全体の初期化（表情ボタン等）を止めないため。
   void loadAvatar(initial).catch(() => {});
@@ -609,7 +622,33 @@ export async function initAvatarMotions(
           selectEl.appendChild(opt);
         }
       }
-      if (avatarId && avatarId !== decl?.id) void loadAvatar(avatarId);
+      if (avatarId) {
+        baseAvatarId = avatarId;
+        if (selectEl && overrideAvatarId === null) {
+          selectEl.value = avatarId;
+        }
+        if (overrideAvatarId === null && avatarId !== decl?.id) {
+          void loadAvatar(avatarId);
+        }
+      }
+    },
+    applyTemporaryAvatar: async (avatarId) => {
+      const requested = avatarId?.trim() || null;
+      const target = requested ?? baseAvatarId;
+      overrideAvatarId = requested;
+      if (!target || target === decl?.id) {
+        loadToken++;
+        return;
+      }
+      try {
+        await loadAvatar(target, { temporary: requested !== null });
+        if (decl?.id !== target && overrideAvatarId === requested) {
+          overrideAvatarId = null;
+        }
+      } catch {
+        if (overrideAvatarId === requested) overrideAvatarId = null;
+        // 一時アバター読込失敗でも発話再生は継続する
+      }
     },
   };
 }

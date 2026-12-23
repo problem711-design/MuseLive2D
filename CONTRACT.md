@@ -63,6 +63,9 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 | GET | `/api/avatars/{avatar_id}` | local_token |
 | GET | `/api/avatars/{avatar_id}/files/{rel_path:path}` | local_token |
 | POST | `/api/playback_finished` | localhost |
+| GET | `/api/chats` | local_token |
+| PUT | `/api/chats/{chat_id}` | local_token |
+| DELETE | `/api/chats/{chat_id}` | local_token |
 
 ### muse（8766）
 
@@ -71,6 +74,9 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 | POST | `/api/speak` | muse_token |
 | POST | `/api/speak/prepare` | muse_token |
 | POST | `/api/speak-audio` | muse_token |
+| GET | `/api/chats` | muse_token |
+| POST | `/api/chats/sync` | muse_token |
+| PUT | `/api/chats/{chat_id}` | muse_token |
 | GET | `/api/voice` | muse_token |
 | POST | `/api/voice` | muse_token |
 | POST | `/api/voice/register` | muse_token |
@@ -103,10 +109,13 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 | GET | `/api/avatars/{avatar_id}` | phone_token_or_cookie |
 | GET | `/api/avatars/{avatar_id}/files/{rel_path:path}` | phone_token_or_cookie |
 | GET | `/avatar/{asset_path:path}` | phone_token_or_cookie |
+| GET | `/api/chats` | phone_token_or_cookie |
+| PUT | `/api/chats/{chat_id}` | phone_token |
+| DELETE | `/api/chats/{chat_id}` | phone_token |
 
 主なリクエスト/レスポンス:
 
-- `POST /api/speak`（muse）: `{text, turn_id?, expression?, motion?, handL?, handR?, pose?, chat_id?, chat_name?}`。chat_id/chat_name がブリッジ設定 `chat_voice_map`（キー=チャットIDまたは名前、値=`{preset, avatar?}`）に一致すればその声（とアバター）で合成し、選択中プリセットは変えない。一致しなければ選択中の声。応答 `{ok, chunks, preset}`。`turn_id` 重複は `{ok, deduped:true}`。
+- `POST /api/speak`（muse）: `{text, turn_id?, expression?, motion?, handL?, handR?, pose?, chat_id?, chat_name?}`。`chat_id` を正本 `chat_residents.json` と完全一致で解決する（`chat_name` フォールバック無し）。`mode:"fixed"` は対応表の声（と任意のアバター）・`mode:"selected"` は選択中の声で発話し、グローバルな選択中プリセット・`avatar_state.json` は変更しない。`chat_id` 未指定・不正形式・未知（`unassigned` として遅延登録）・`invalid_preset` の場合は発話・字幕・`seen_turn` 記録をすべて抑止し、HTTP 200 `{ok:false, spoken:false, reason, chat_id, registered, message}` を返す。成功時は `{ok, chunks, preset}`、`turn_id` 重複は `{ok, deduped:true}`。
 - `POST /api/talk`（local/phone）: `{text, channel?, turn_id?}` → `{ok, chunks, reply}`。
   phone側は config の `allow_phone_talk` が無効だと403。
 - `GET /api/voice` → `{current, presets:[{id,label,role?,engine?,speaker_id?,credit?}], role}`。
@@ -115,14 +124,16 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
   phone面では role を `{id,version,label}` に絞る（tone等は渡さない）。
   `POST /api/voice` は `{preset}` → `{ok, current, presets, role}`＋`voice_changed` 配信。
 - `POST /api/speak/prepare`（museのみ）: `/api/speak` と同じ入力で、合成・再生せず
-  声の解決とチャンク分割だけを行う。応答 `{ok, preset, engine, avatar, display_text,
+  声の解決とチャンク分割だけを行う。解決失敗時は `/api/speak` と同じく HTTP 200 `{ok:false, spoken:false, reason, ...}`。成功応答 `{ok, chat_id, mode, role, preset, engine, avatar, display_text,
   chunks:[{display_text,speech_text,expression,motion,handL,handR,pose}]}`。
   外部生成（VM側合成）用。`turn_id` 重複排除は行わない。
-- `POST /api/speak-audio`（museのみ）: `{turn_id?, subtitle_text?, preset?, avatar?, chunks:[{display_text,
+- `POST /api/speak-audio`（museのみ）: `{turn_id?, chat_id?, chat_name?, subtitle_text?, preset?, avatar?, chunks:[{display_text,
   speech_text, wav_base64, expression?, motion?, handL?, handR?, pose?}]}`。
-  外部生成済みWAV（チャンクごと0.1〜60秒・10MBまで、合計32MBまで、最大24チャンク）を
-  再生キューへ入れる。再生速度は等倍固定（生成側で速度・感情を付ける）。
-  応答 `{ok, chunks, preset}`、`turn_id` 重複は `{ok, deduped:true}`。
+  `chat_id` による対応表解決を必須とし、`mode:"fixed"` の場合はリクエストの `preset`/`avatar` を無視して対応表の値を使う（すり抜け防止）。`mode:"selected"` では有効な `req.preset` があれば尊重し、省略時は選択中の声。外部生成済みWAV（チャンクごと0.1〜60秒・10MBまで、合計32MBまで、最大24チャンク）を再生キューへ入れる。再生速度は等倍固定（生成側で速度・感情を付ける）。応答 `{ok, chunks, preset}`、`turn_id` 重複は `{ok, deduped:true}`。
+- `GET /api/chats`（local/muse/phone）: `{schema_version:1, unassigned_count, chats:[{chat_id, name, mode, preset, avatar, role, assignment_source, name_source, preset_valid, created_at, updated_at, last_seen_at, last_blocked_at, blocked_count}]}`。
+- `POST /api/chats/sync`（muse）: `{chats:[{chat_id, name?, mode?, preset?, avatar?, role?}]}` → 1件ごとに競合判定（`assignment_source=="app"` / `name_source=="app"` は保護し、`"muse"`/`"migrated"`/`"auto"` は更新可）を行い、`{ok, summary, results, unassigned_count}` を返す。変更時は `chat_residents_changed` 配信。
+- `PUT /api/chats/{chat_id}`（local/muse/phone）: `{name?, mode?, preset?, avatar?, role?}`。local/phone は `source="app"`（常に優先）、muse は `source="muse"`（アプリ設定済み項目は保護）。応答は `GET /api/chats` と同じ一覧スナップショット `{schema_version, unassigned_count, chats:[...]}`。変更時は `chat_residents_changed` 配信。
+- `DELETE /api/chats/{chat_id}`（local/phone）: 指定エントリを削除（`phone_token` / `local_token` 必須）。応答は同じく一覧スナップショット。変更時は `chat_residents_changed` 配信。
 - `POST /api/voice/register`（museのみ）: `{id,label,wav_base64,role?}`。
   id は `^[a-z0-9-]{1,32}$`、WAV 1〜30秒・10MBまで、内蔵プリセット上書き不可（409）。
   `engine:"external"` の場合は `wav_base64` 不要（参照音声はVM側に置き、ブリッジは
@@ -159,7 +170,7 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 ## SSEイベント
 
 接続直後に `status`→`route_changed`→`voice_changed`→`jiritsu_changed`→
-`avatar_changed` の現在状態が順に送られ、以降は変化のたびに配信される。
+`avatar_changed`→`chat_residents_changed` の現在状態が順に送られ、以降は変化のたびに配信される。
 15秒ごとに `: keepalive` コメント行。未知イベントは受信側で無視してよい
 （前方互換のため、イベント追加は破壊的変更ではない。ただし契約と
 両側テストへの登録は必須）。
@@ -168,7 +179,7 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 |---|---|---|
 | `status` | state | state: idle/thinking/speaking |
 | `subtitle` | turn_id, role, text, channel? | role: user/muse/system。channel は talk 経由の muse 行のみ |
-| `speak` | seq, wav_url, text, speech_text, expression, motion, handL, handR, pose, target, expires_at, playback_speed | target: pc/phone/none。none の時は wav_url=null |
+| `speak` | seq, wav_url, text, speech_text, expression, motion, handL, handR, pose, target, expires_at, playback_speed, avatar?, preset?, chat_id? | target: pc/phone/none。none の時は wav_url=null。avatar は再生中の一時表示切替用 |
 | `stop` | generation | generation が進む。古い seq は捨てる |
 | `error` | message | 表示用メッセージ |
 | `route_changed` | override, target, pc_online, phone_online, phone_muted, phone_playing | override: auto/pc/phone/mute、target: pc/phone/none |
@@ -179,10 +190,11 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 | `approval_resolved` | id, status, level, via | status は確定結果 |
 | `playback_started` | seq | スマホ実再生開始。口パク同期用 |
 | `playback_finished` | （空 `{}`） | スマホ実再生終了。口パク同期用 |
+| `chat_residents_changed` | schema_version, unassigned_count, chats | チャット住人対応表の一覧と未設定件数 |
 
 スマホネイティブが処理するイベント: status / subtitle / route_changed /
 voice_changed / jiritsu_changed / stop / speak / approval_request /
-approval_resolved / error。
+approval_resolved / error / chat_residents_changed。
 `avatar_changed` と `playback_started` と `playback_finished` は WebView内ビューア向けで、
 ネイティブは意図的に無視する（既知の差異: PC側でアバターを切り替えても
 スマホの選択表示は追従しない）。

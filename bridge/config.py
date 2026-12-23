@@ -19,6 +19,7 @@ CONFIG_PATH = BRIDGE_DIR / "config.json"
 SECRETS_PATH = BRIDGE_DIR / "secrets.json"
 VOICES_DIR = BRIDGE_DIR / "voices"
 CUSTOM_VOICE_PRESETS_PATH = BRIDGE_DIR / "voice_presets.json"
+CHAT_RESIDENTS_PATH = BRIDGE_DIR / "chat_residents.json"
 # config.json由来の組込みプリセットid（load時に確定、削除不可判定用）
 BUILTIN_VOICE_IDS: set[str] = set()
 
@@ -235,9 +236,8 @@ class BridgeConfig:
     # エンジン未起動・失敗時にMioTTSへフォールバックするか。
     # 既定はしない（声が変わると混乱するため。エラー通知のみ）。切替可能。
     voicevox_fallback_to_miotts: bool = False
-    # 会話ごとの声/アバター紐付け（先輩指定 2026-12-15）。
-    # キーはチャットIDまたはチャット名、値は {"preset": 声id, "avatar": アバターid?}。
-    # 紐付けの無い会話（音声窓口含む）は選択中の声に合わせる。
+    # 会話ごとの声/アバター紐付け（初回移行ソース）。
+    # 正本は bridge/chat_residents.json に移行され、chat_residents.py が解決する。
     chat_voice_map: dict[str, dict[str, str]] = field(
         default_factory=lambda: {
             # メインチャット: 女性ボイス固定（後輩）
@@ -378,7 +378,9 @@ def refresh_voice_presets(cfg: BridgeConfig) -> None:
 def resolve_chat_voice(
     cfg: BridgeConfig, chat_id: str | None, chat_name: str | None = None
 ) -> dict[str, str] | None:
-    """会話紐付けを引く。ID優先、次に名前。無効な値は無視してNone。"""
+    """非推奨: 旧 config.chat_voice_map 用の互換ラッパー。
+    発話解決の正本は chat_residents.ChatResidentStore を使用すること。
+    """
     for key in (chat_id, chat_name):
         if not key:
             continue

@@ -121,6 +121,21 @@
     "method": "POST",
     "path": "/api/playback_finished",
     "auth": "localhost"
+   },
+   {
+    "method": "GET",
+    "path": "/api/chats",
+    "auth": "local_token"
+   },
+   {
+    "method": "PUT",
+    "path": "/api/chats/{chat_id}",
+    "auth": "local_token"
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/chats/{chat_id}",
+    "auth": "local_token"
    }
   ],
   "muse": [
@@ -137,6 +152,21 @@
    {
     "method": "POST",
     "path": "/api/speak/prepare",
+    "auth": "muse_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/chats",
+    "auth": "muse_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chats/sync",
+    "auth": "muse_token"
+   },
+   {
+    "method": "PUT",
+    "path": "/api/chats/{chat_id}",
     "auth": "muse_token"
    },
    {
@@ -275,6 +305,21 @@
     "method": "GET",
     "path": "/avatar/{asset_path:path}",
     "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "GET",
+    "path": "/api/chats",
+    "auth": "phone_token_or_cookie"
+   },
+   {
+    "method": "PUT",
+    "path": "/api/chats/{chat_id}",
+    "auth": "phone_token"
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/chats/{chat_id}",
+    "auth": "phone_token"
    }
   ]
  },
@@ -322,6 +367,11 @@
     "target",
     "expires_at",
     "playback_speed"
+   ],
+   "optional_keys": [
+    "avatar",
+    "preset",
+    "chat_id"
    ],
    "values": {
     "target": [
@@ -434,6 +484,13 @@
   },
   "playback_finished": {
    "keys": []
+  },
+  "chat_residents_changed": {
+   "keys": [
+    "schema_version",
+    "unassigned_count",
+    "chats"
+   ]
   }
  },
  "phone_native_sse_handled": [
@@ -446,7 +503,8 @@
   "speak",
   "approval_request",
   "approval_resolved",
-  "error"
+  "error",
+  "chat_residents_changed"
  ],
  "phone_native_sse_ignored": [
   "avatar_changed",
@@ -645,6 +703,18 @@
   [
    "GET",
    "/avatar/{asset_path:path}"
+  ],
+  [
+   "GET",
+   "/api/chats"
+  ],
+  [
+   "PUT",
+   "/api/chats/{chat_id}"
+  ],
+  [
+   "DELETE",
+   "/api/chats/{chat_id}"
   ]
  ]
 }

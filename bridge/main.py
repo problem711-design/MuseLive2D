@@ -28,7 +28,6 @@ from pydantic import BaseModel
 from config import (
     BUILTIN_VOICE_IDS,
     current_role,
-    resolve_chat_voice,
     validate_role,
     DIST_DIR,
     PUBLIC_DIR,
@@ -44,6 +43,7 @@ from config import (
 )
 from approval import ApprovalRegistry
 import avatars as avatar_store
+from chat_residents import ChatResidentStore
 from jiritsu import JiritsuState, build_prompt as build_jiritsu_prompt
 from muse_client import MuseClient
 from router import AudioRouter, RouteMode
@@ -58,6 +58,9 @@ muse = MuseClient(cfg)
 tts = MioTTSEngine(cfg)
 router = AudioRouter(heartbeat_timeout_sec=cfg.client_heartbeat_timeout_sec)
 approvals = ApprovalRegistry(log_path=Path(__file__).parent / "approval_log.jsonl")
+residents = ChatResidentStore()
+residents.load_or_migrate(cfg)
+_chat_residents_lock = asyncio.Lock()
 # 自立モード: 永続化しない（再起動でOFFに戻る＝安全側）。設計は JIRITSU.md
 jiritsu = JiritsuState()
 
@@ -155,12 +158,35 @@ class AudioChunkRequest(BaseModel):
 
 class SpeakAudioRequest(BaseModel):
     turn_id: str | None = None
+    chat_id: str | None = None
+    chat_name: str | None = None
     # 字幕の上書き。省略時はチャンク表示文の連結、空文字なら字幕を出さない
     # （チャンクごとに分割投入する時の2件目以降用）
     subtitle_text: str | None = None
     preset: str | None = None
     avatar: str | None = None
     chunks: list[AudioChunkRequest]
+
+
+class ChatResidentUpdateRequest(BaseModel):
+    name: str | None = None
+    mode: str | None = None
+    preset: str | None = None
+    avatar: str | None = None
+    role: str | None = None
+
+
+class ChatResidentSyncItem(BaseModel):
+    chat_id: str
+    name: str | None = None
+    mode: str | None = None
+    preset: str | None = None
+    avatar: str | None = None
+    role: str | None = None
+
+
+class ChatResidentSyncRequest(BaseModel):
+    chats: list[ChatResidentSyncItem]
 
 
 def _validate_voice_id(preset_id: str) -> str:
@@ -224,6 +250,7 @@ IMPORTANT_EVENTS = {
     "route_changed",
     "voice_changed",
     "avatar_changed",
+    "chat_residents_changed",
     "approval_request",
     "approval_resolved",
 }
@@ -232,7 +259,7 @@ IMPORTANT_EVENTS = {
 class Broker:
     def __init__(self) -> None:
         self.subscribers: dict[asyncio.Queue[tuple[str, dict[str, Any], int]], str] = {}
-        self.tts_queue: asyncio.Queue[tuple[int, UtteranceChunk, float, str | None, str | None, bytes | None, float | None]] = asyncio.Queue()
+        self.tts_queue: asyncio.Queue[tuple[int, UtteranceChunk, float, str | None, str | None, str | None, bytes | None, float | None]] = asyncio.Queue()
         self.seq = 0
         self.generation_id = 0
         self.recent_turns: deque[str] = deque(maxlen=100)
@@ -366,10 +393,11 @@ class Broker:
         chunks: list[UtteranceChunk],
         preset_id: str | None = None,
         avatar_id: str | None = None,
+        chat_id: str | None = None,
     ) -> None:
         gen = self.generation_id
         now = time.monotonic()
-        for idx, c in enumerate(chunks):
+        for c in chunks:
             while self.tts_queue.qsize() >= MAX_TTS_QUEUE_SIZE:
                 try:
                     self.tts_queue.get_nowait()
@@ -377,7 +405,7 @@ class Broker:
                 except asyncio.QueueEmpty:
                     break
             await self.tts_queue.put(
-                (gen, c, now, preset_id, avatar_id if idx == 0 else None, None, None)
+                (gen, c, now, preset_id, avatar_id, chat_id, None, None)
             )
 
     async def enqueue_audio_chunks(
@@ -385,11 +413,12 @@ class Broker:
         items: list[tuple[UtteranceChunk, bytes, float]],
         preset_id: str | None = None,
         avatar_id: str | None = None,
+        chat_id: str | None = None,
     ) -> None:
         """外部生成済み音声を、合成を経ずに再生キューへ入れる。"""
         gen = self.generation_id
         now = time.monotonic()
-        for idx, (c, wav_bytes, duration) in enumerate(items):
+        for c, wav_bytes, duration in items:
             while self.tts_queue.qsize() >= MAX_TTS_QUEUE_SIZE:
                 try:
                     self.tts_queue.get_nowait()
@@ -397,7 +426,7 @@ class Broker:
                 except asyncio.QueueEmpty:
                     break
             await self.tts_queue.put(
-                (gen, c, now, preset_id, avatar_id if idx == 0 else None, wav_bytes, duration)
+                (gen, c, now, preset_id, avatar_id, chat_id, wav_bytes, duration)
             )
 
     async def stop_all(self) -> None:
@@ -426,7 +455,7 @@ class Broker:
 
     async def tts_worker(self) -> None:
         while True:
-            gen, chunk, enqueued_at, preset_id, avatar_id, prebuilt_wav, prebuilt_duration = await self.tts_queue.get()
+            gen, chunk, enqueued_at, preset_id, avatar_id, chat_id, prebuilt_wav, prebuilt_duration = await self.tts_queue.get()
             self.tts_active = True
             try:
                 if gen != self.generation_id:
@@ -450,16 +479,13 @@ class Broker:
                             "target": "none",
                             "expires_at": time.time() + cfg.speak_event_ttl_sec,
                             "playback_speed": cfg.playback_speed,
+                            "avatar": avatar_id,
+                            "preset": preset_id,
+                            "chat_id": chat_id,
                         },
                     )
                     continue
 
-                if avatar_id:
-                    try:
-                        await _set_current_avatar(avatar_id)
-                    except Exception:
-                        pass
-                    avatar_id = None
                 self.seq += 1
                 seq = self.seq
                 wav_name = f"utter_{seq}_{int(time.time() * 1000)}.wav"
@@ -509,6 +535,9 @@ class Broker:
                         "target": target,
                         "expires_at": time.time() + cfg.speak_event_ttl_sec,
                         "playback_speed": 1.0 if prebuilt_wav is not None else cfg.playback_speed,
+                        "avatar": avatar_id,
+                        "preset": preset_id,
+                        "chat_id": chat_id,
                     },
                 )
             except asyncio.CancelledError:
@@ -816,6 +845,8 @@ async def _sse_stream(request: Request, client_name: str):
             yield f"event: jiritsu_changed\ndata: {json.dumps(_jiritsu_snapshot(), ensure_ascii=False)}\n\n"
             avatar_payload = await asyncio.to_thread(avatar_store.avatars_payload)
             yield f"event: avatar_changed\ndata: {json.dumps(avatar_payload, ensure_ascii=False)}\n\n"
+            residents_payload = await asyncio.to_thread(_residents_snapshot)
+            yield f"event: chat_residents_changed\ndata: {json.dumps(residents_payload, ensure_ascii=False)}\n\n"
             while True:
                 if await request.is_disconnected():
                     break
@@ -1049,6 +1080,74 @@ def _avatars_payload() -> dict[str, Any]:
     return avatar_store.avatars_payload()
 
 
+def _residents_snapshot() -> dict[str, Any]:
+    return residents.snapshot(valid_presets=tts.valid_preset_ids())
+
+
+async def _broadcast_chat_residents_changed() -> dict[str, Any]:
+    snap = await asyncio.to_thread(_residents_snapshot)
+    await broker.broadcast("chat_residents_changed", snap)
+    return snap
+
+
+async def _resolve_speak_resident(
+    chat_id: str | None, chat_name: str | None
+) -> dict[str, Any]:
+    async with _chat_residents_lock:
+        res = await asyncio.to_thread(
+            residents.resolve_for_speak,
+            chat_id,
+            chat_name,
+            tts.valid_preset_ids(),
+            tts.current_preset_id,
+        )
+    changed = bool(res.pop("changed", False))
+    if changed:
+        await _broadcast_chat_residents_changed()
+    return res
+
+
+def _patch_from_update_req(req: ChatResidentUpdateRequest) -> dict[str, Any]:
+    patch: dict[str, Any] = {}
+    for field in ("name", "mode", "preset", "avatar", "role"):
+        if field in req.model_fields_set:
+            patch[field] = getattr(req, field)
+    return patch
+
+
+async def _upsert_chat_resident(
+    chat_id: str, patch: dict[str, Any], actor: str
+) -> dict[str, Any]:
+    async with _chat_residents_lock:
+        try:
+            res = await asyncio.to_thread(
+                residents.upsert_chat,
+                chat_id,
+                patch,
+                actor,
+                valid_presets=tts.valid_preset_ids(),
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        snap = await asyncio.to_thread(_residents_snapshot)
+    if res["changed"]:
+        await broker.broadcast("chat_residents_changed", snap)
+    return {"ok": True, "result": res, "chat": res["entry"], **snap}
+
+
+async def _delete_chat_resident(chat_id: str) -> dict[str, Any]:
+    async with _chat_residents_lock:
+        try:
+            deleted = await asyncio.to_thread(residents.delete_chat, chat_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        snap = await asyncio.to_thread(_residents_snapshot)
+    await broker.broadcast("chat_residents_changed", snap)
+    return {"ok": True, "deleted": chat_id, **snap}
+
+
 def _save_current_avatar(avatar_id: str) -> dict[str, Any] | None:
     if not avatar_store.save_current_avatar(avatar_id):
         return None
@@ -1105,6 +1204,24 @@ async def local_avatar_file(avatar_id: str, rel_path: str, request: Request, aut
     return _avatar_file(avatar_id, rel_path)
 
 
+@local_app.get("/api/chats")
+async def local_list_chats(request: Request, authorization: str | None = Header(default=None)):
+    _require_local_auth(request, authorization)
+    return await asyncio.to_thread(_residents_snapshot)
+
+
+@local_app.put("/api/chats/{chat_id}")
+async def local_upsert_chat(chat_id: str, req: ChatResidentUpdateRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_local_auth(request, authorization)
+    return await _upsert_chat_resident(chat_id, _patch_from_update_req(req), "app")
+
+
+@local_app.delete("/api/chats/{chat_id}")
+async def local_delete_chat(chat_id: str, request: Request, authorization: str | None = Header(default=None)):
+    _require_local_auth(request, authorization)
+    return await _delete_chat_resident(chat_id)
+
+
 if DIST_DIR.exists():
     local_app.mount("/", StaticFiles(directory=str(DIST_DIR), html=True), name="static")
 elif PUBLIC_DIR.exists():
@@ -1120,7 +1237,7 @@ muse_app = FastAPI(title="Muse Bridge VM Speak (8766)")
 @muse_app.post("/api/speak")
 async def muse_speak(req: SpeakRequest, request: Request, authorization: str | None = Header(default=None)):
     _require_muse_auth(request, authorization)
-    if broker.seen_turn(req.turn_id):
+    if req.turn_id and req.turn_id in broker.recent_turns:
         return {"ok": True, "deduped": True}
     if len(req.text.encode("utf-8")) > 120 * 1024:
         raise HTTPException(status_code=413, detail="Text too large")
@@ -1128,6 +1245,13 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
     if not text:
         raise HTTPException(status_code=400, detail="Empty text")
 
+    # seen_turn / subtitle / jiritsu より前に対応表解決・ブロック判定を行う
+    resolved = await _resolve_speak_resident(req.chat_id, req.chat_name)
+    if not resolved.get("ok"):
+        return resolved
+
+    if broker.seen_turn(req.turn_id):
+        return {"ok": True, "deduped": True}
     display_text, chunks = build_utterances(
         text,
         tts_mode="full",
@@ -1145,17 +1269,12 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
         "subtitle",
         {"turn_id": req.turn_id or str(uuid.uuid4()), "role": "muse", "text": display_text},
     )
-    # 会話紐付けがあればその声（とアバター）で、無ければ選択中の声で喋る。
-    # 選択中プリセット自体は変えない（スマホ側の選択を奪わない）。
-    binding = resolve_chat_voice(cfg, req.chat_id, req.chat_name)
-    preset_id = None
-    avatar_id = None
-    if binding:
-        if binding["preset"] in tts.valid_preset_ids():
-            preset_id = binding["preset"]
-        avatar_id = binding.get("avatar")
-    await broker.enqueue_chunks(chunks, preset_id, avatar_id)
-    return {"ok": True, "chunks": len(chunks), "preset": preset_id or tts.current_preset_id}
+    preset_id = resolved["preset"]
+    avatar_id = resolved.get("avatar")
+    await broker.enqueue_chunks(
+        chunks, preset_id, avatar_id, chat_id=resolved["chat_id"]
+    )
+    return {"ok": True, "chunks": len(chunks), "preset": preset_id}
 
 
 
@@ -1172,6 +1291,10 @@ async def muse_speak_prepare(req: SpeakRequest, request: Request, authorization:
     text = req.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Empty text")
+    resolved = await _resolve_speak_resident(req.chat_id, req.chat_name)
+    if not resolved.get("ok"):
+        return resolved
+
     display_text, chunks = build_utterances(
         text,
         tts_mode="full",
@@ -1183,16 +1306,14 @@ async def muse_speak_prepare(req: SpeakRequest, request: Request, authorization:
         extra_motion_ids=avatar_store.declared_motion_ids(),
         extra_expression_ids=avatar_store.declared_expression_ids(),
     )
-    binding = resolve_chat_voice(cfg, req.chat_id, req.chat_name)
-    preset_id = tts.current_preset_id
-    avatar_id = None
-    if binding:
-        if binding["preset"] in tts.valid_preset_ids():
-            preset_id = binding["preset"]
-        avatar_id = binding.get("avatar")
+    preset_id = resolved["preset"]
+    avatar_id = resolved.get("avatar")
     preset_entry = next((p for p in cfg.voice_presets if p.get("id") == preset_id), {})
     return {
         "ok": True,
+        "chat_id": resolved["chat_id"],
+        "mode": resolved["mode"],
+        "role": resolved.get("role"),
         "preset": preset_id,
         "engine": preset_entry.get("engine"),
         "avatar": avatar_id,
@@ -1216,11 +1337,14 @@ async def muse_speak_prepare(req: SpeakRequest, request: Request, authorization:
 async def muse_speak_audio(req: SpeakAudioRequest, request: Request, authorization: str | None = Header(default=None)):
     """外部生成済み音声（チャンクごとのWAV）を受け取り再生キューへ入れる。"""
     _require_muse_auth(request, authorization)
-    if broker.seen_turn(req.turn_id):
+    if req.turn_id and req.turn_id in broker.recent_turns:
         return {"ok": True, "deduped": True}
     if not req.chunks or len(req.chunks) > MAX_TTS_QUEUE_SIZE:
         raise HTTPException(status_code=400, detail="chunks must be 1-24")
-    preset_id = req.preset if req.preset in tts.valid_preset_ids() else None
+    resolved = await _resolve_speak_resident(req.chat_id, req.chat_name)
+    if not resolved.get("ok"):
+        return resolved
+
     items: list[tuple[UtteranceChunk, bytes, float]] = []
     total_bytes = 0
     for c in req.chunks:
@@ -1245,6 +1369,19 @@ async def muse_speak_audio(req: SpeakAudioRequest, request: Request, authorizati
             wav_bytes,
             duration,
         ))
+    if broker.seen_turn(req.turn_id):
+        return {"ok": True, "deduped": True}
+    if resolved["mode"] == "fixed":
+        # 固定住人はリクエスト側の preset/avatar を無視し対応表で強制上書きする
+        preset_id = resolved["preset"]
+        avatar_id = resolved.get("avatar")
+    else:
+        preset_id = (
+            req.preset
+            if req.preset and req.preset in tts.valid_preset_ids()
+            else tts.current_preset_id
+        )
+        avatar_id = None
     jiritsu.note_user_activity(time.monotonic())
     subtitle = req.subtitle_text
     if subtitle is None:
@@ -1258,8 +1395,45 @@ async def muse_speak_audio(req: SpeakAudioRequest, request: Request, authorizati
                 "text": subtitle,
             },
         )
-    await broker.enqueue_audio_chunks(items, preset_id, req.avatar)
-    return {"ok": True, "chunks": len(items), "preset": preset_id or tts.current_preset_id}
+    await broker.enqueue_audio_chunks(
+        items, preset_id, avatar_id, chat_id=resolved["chat_id"]
+    )
+    return {"ok": True, "chunks": len(items), "preset": preset_id}
+
+
+@muse_app.get("/api/chats")
+async def muse_list_chats(request: Request, authorization: str | None = Header(default=None)):
+    _require_muse_auth(request, authorization)
+    return await asyncio.to_thread(_residents_snapshot)
+
+
+@muse_app.post("/api/chats/sync")
+async def muse_sync_chats(req: ChatResidentSyncRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_muse_auth(request, authorization)
+    items: list[dict[str, Any]] = []
+    for item in req.chats:
+        d: dict[str, Any] = {"chat_id": item.chat_id}
+        for field in ("name", "mode", "preset", "avatar", "role"):
+            if field in item.model_fields_set:
+                d[field] = getattr(item, field)
+        items.append(d)
+    async with _chat_residents_lock:
+        res = await asyncio.to_thread(
+            residents.sync_chats,
+            items,
+            valid_presets=tts.valid_preset_ids(),
+        )
+        snap = await asyncio.to_thread(_residents_snapshot)
+    changed = bool(res.pop("changed", False))
+    if changed:
+        await broker.broadcast("chat_residents_changed", snap)
+    return res
+
+
+@muse_app.put("/api/chats/{chat_id}")
+async def muse_upsert_chat(chat_id: str, req: ChatResidentUpdateRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_muse_auth(request, authorization)
+    return await _upsert_chat_resident(chat_id, _patch_from_update_req(req), "muse")
 
 
 @muse_app.get("/api/voice")
@@ -1322,6 +1496,7 @@ async def muse_register_voice(req: VoiceRegisterRequest, request: Request, autho
         save_custom_voice_presets(updated)
         refresh_voice_presets(cfg)
     await _broadcast_voice_changed()
+    await _broadcast_chat_residents_changed()
     return {"ok": True, "preset": new_entry, "presets": cfg.voice_presets}
 
 
@@ -1343,6 +1518,7 @@ async def muse_delete_voice(preset_id: str, request: Request, authorization: str
             wav_path.unlink(missing_ok=True)
         refresh_voice_presets(cfg)
     await _broadcast_voice_changed()
+    await _broadcast_chat_residents_changed()
     return {"ok": True, "deleted": preset_id, "presets": cfg.voice_presets}
 
 
@@ -1550,6 +1726,24 @@ async def phone_avatar_package(avatar_id: str, request: Request, authorization: 
 async def phone_avatar_file(avatar_id: str, rel_path: str, request: Request, authorization: str | None = Header(default=None)):
     _require_phone_auth_or_cookie(request, authorization)
     return _avatar_file(avatar_id, rel_path)
+
+
+@phone_app.get("/api/chats")
+async def phone_list_chats(request: Request, authorization: str | None = Header(default=None)):
+    _require_phone_auth_or_cookie(request, authorization)
+    return await asyncio.to_thread(_residents_snapshot)
+
+
+@phone_app.put("/api/chats/{chat_id}")
+async def phone_upsert_chat(chat_id: str, req: ChatResidentUpdateRequest, request: Request, authorization: str | None = Header(default=None)):
+    _require_phone_auth(request, authorization)
+    return await _upsert_chat_resident(chat_id, _patch_from_update_req(req), "app")
+
+
+@phone_app.delete("/api/chats/{chat_id}")
+async def phone_delete_chat(chat_id: str, request: Request, authorization: str | None = Header(default=None)):
+    _require_phone_auth(request, authorization)
+    return await _delete_chat_resident(chat_id)
 
 
 @phone_app.get("/avatar/{asset_path:path}")
