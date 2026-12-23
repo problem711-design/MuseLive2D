@@ -71,8 +71,23 @@ class MuseClient:
         self._active_procs.clear()
         await self.stop_keepalive()
 
-    async def send_message(self, user_text: str, channel_id: str | None = None) -> tuple[ChannelConfig, MuseReply]:
-        ch = self.get_channel(channel_id)
+    async def send_message(
+        self,
+        user_text: str,
+        channel_id: str | None = None,
+        session_uuid: str | None = None,
+    ) -> tuple[ChannelConfig, MuseReply]:
+        if session_uuid:
+            # chat_id直指定（MuseCityスペース経由）。channel表を引かず、
+            # そのセッションへ直接送る。ロックは従来どおりセッション単位。
+            ch = ChannelConfig(
+                id=session_uuid,
+                label=session_uuid,
+                session_uuid=session_uuid,
+                tts_mode="full",
+            )
+        else:
+            ch = self.get_channel(channel_id)
         if len(user_text.encode("utf-8")) > 120_000:
             return ch, MuseReply(
                 ok=False,

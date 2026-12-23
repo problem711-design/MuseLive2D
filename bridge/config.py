@@ -255,6 +255,9 @@ class BridgeSecrets:
     local_token: str
     muse_token: str
     phone_token: str
+    # MuseCityスペース専用の用途限定トークン。phone面の
+    # GET /api/health・GET /api/chats・POST /api/talk のみ通る。
+    space_token: str = ""
 
 
 def normalize_engine_fields(entry: dict[str, Any]) -> None:
@@ -421,7 +424,7 @@ def load_or_create_secrets() -> BridgeSecrets:
     raw: dict[str, str] = {}
     if SECRETS_PATH.exists():
         raw = json.loads(SECRETS_PATH.read_text(encoding="utf-8"))
-    for key in ("local_token", "muse_token", "phone_token"):
+    for key in ("local_token", "muse_token", "phone_token", "space_token"):
         if not raw.get(key):
             raw[key] = secrets.token_urlsafe(32)
             changed = True
@@ -429,6 +432,7 @@ def load_or_create_secrets() -> BridgeSecrets:
         local_token=raw["local_token"],
         muse_token=raw["muse_token"],
         phone_token=raw["phone_token"],
+        space_token=raw["space_token"],
     )
     if changed or not SECRETS_PATH.exists():
         SECRETS_PATH.write_text(

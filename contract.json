@@ -21,7 +21,8 @@
    "app": "phone_app",
    "clients": [
     "android",
-    "phone-webview-viewer"
+    "phone-webview-viewer",
+    "musecity-space"
    ]
   }
  },
@@ -204,7 +205,7 @@
    {
     "method": "GET",
     "path": "/api/health",
-    "auth": "phone_token"
+    "auth": "phone_or_space_token"
    },
    {
     "method": "POST",
@@ -269,7 +270,7 @@
    {
     "method": "POST",
     "path": "/api/talk",
-    "auth": "phone_token"
+    "auth": "phone_or_space_token"
    },
    {
     "method": "POST",
@@ -309,7 +310,7 @@
    {
     "method": "GET",
     "path": "/api/chats",
-    "auth": "phone_token_or_cookie"
+    "auth": "phone_or_space_token_or_cookie"
    },
    {
     "method": "PUT",
@@ -633,7 +634,8 @@
   "local_token": "PCビューア専用。localhostのみ。/api/local-authで配布（Host検証あり）",
   "muse_token": "Muse VM専用。localhostまたはTailscale IP（allowed_muse_ips設定時はその範囲）",
   "phone_token": "Android専用。Bearerヘッダ、または一部GETで?token=クエリ",
-  "avatar_cookie": "phone_tokenから派生した用途限定Cookie（muse_avatar_session）。生トークンは入れない。WebViewサブリソース用にGET系のみ許可し、POSTは不可"
+  "avatar_cookie": "phone_tokenから派生した用途限定Cookie（muse_avatar_session）。生トークンは入れない。WebViewサブリソース用にGET系のみ許可し、POSTは不可",
+  "space_token": "MuseCityスペース専用の用途限定トークン。phone面のGET /api/health・GET /api/chats・POST /api/talkのみ通る（Bearer）。他のphone面ルートでは401"
  },
  "phone_native_calls": [
   [

@@ -28,14 +28,20 @@ MuseVoiceBridge 側には同一内容のコピーを置く。
 |---|---|---|---|
 | local | 8765 | PCビューア | localhost のみ＋`local_token`（`/api/local-auth` で配布、Host検証あり。health/wav は localhost のみでトークン不要） |
 | muse | 8766 | Muse VM | `muse_token`＋localhost/Tailscale IP（`allowed_muse_ips` 設定時はその範囲） |
-| phone | 8767 | Android／スマホWebView | `phone_token`（Bearer、一部GETは `?token=` 可）。GET系の一部は派生Cookieでも可 |
+| phone | 8767 | Android／スマホWebView／MuseCityスペース | `phone_token`（Bearer、一部GETは `?token=` 可）。GET系の一部は派生Cookieでも可。MuseCityスペースは用途限定の `space_token`（下記） |
 
 派生Cookie `muse_avatar_session` は `phone_token` から導出した用途限定値で、
 生トークンは入れない。WebViewのサブリソース（ビューア資産・WAV・SSE・
 アバター取得）にヘッダを付けられないためのもので、**GET系のみ**許可する。
 状態を変えるPOST（voice/route/jiritsu/talk/stop/avatar/approval応答/
-playback_started/heartbeat）は常に `phone_token` 本体が要る。
+playback_started/heartbeat）は常に `phone_token` 本体が要る
+（talk のみ `space_token` でも可。下記）。
 `/avatar/...` への初回アクセス（Bearer付き）でCookieが発行される。
+
+`space_token` は MuseCity スペース専用の用途限定トークンで、phone面の
+`GET /api/health`・`GET /api/chats`・`POST /api/talk` の3ルートだけ通る。
+他のphone面ルートでは401。`secrets.json` に無ければ起動時に自動生成され、
+既存トークンは保持される。
 
 ## APIルート
 
@@ -88,7 +94,7 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 
 | メソッド | パス | 認証 |
 |---|---|---|
-| GET | `/api/health` | phone_token |
+| GET | `/api/health` | phone_or_space_token |
 | POST | `/api/heartbeat` | phone_token |
 | POST | `/api/playback_started` | phone_token |
 | POST | `/api/playback_finished` | phone_token_or_cookie |
@@ -101,7 +107,7 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 | GET | `/api/jiritsu` | phone_token_or_cookie |
 | POST | `/api/jiritsu` | phone_token |
 | GET | `/api/channels` | phone_token_or_cookie |
-| POST | `/api/talk` | phone_token |
+| POST | `/api/talk` | phone_or_space_token |
 | POST | `/api/stop` | phone_token |
 | POST | `/api/approval/{approval_id}/respond` | phone_token |
 | GET | `/api/avatars` | phone_token_or_cookie |
@@ -109,15 +115,23 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る。
 | GET | `/api/avatars/{avatar_id}` | phone_token_or_cookie |
 | GET | `/api/avatars/{avatar_id}/files/{rel_path:path}` | phone_token_or_cookie |
 | GET | `/avatar/{asset_path:path}` | phone_token_or_cookie |
-| GET | `/api/chats` | phone_token_or_cookie |
+| GET | `/api/chats` | phone_or_space_token_or_cookie |
 | PUT | `/api/chats/{chat_id}` | phone_token |
 | DELETE | `/api/chats/{chat_id}` | phone_token |
 
 主なリクエスト/レスポンス:
 
 - `POST /api/speak`（muse）: `{text, turn_id?, expression?, motion?, handL?, handR?, pose?, chat_id?, chat_name?}`。`chat_id` を正本 `chat_residents.json` と完全一致で解決する（`chat_name` フォールバック無し）。`mode:"fixed"` は対応表の声（と任意のアバター）・`mode:"selected"` は選択中の声で発話し、グローバルな選択中プリセット・`avatar_state.json` は変更しない。`chat_id` 未指定・不正形式・未知（`unassigned` として遅延登録）・`invalid_preset` の場合は発話・字幕・`seen_turn` 記録をすべて抑止し、HTTP 200 `{ok:false, spoken:false, reason, chat_id, registered, message}` を返す。成功時は `{ok, chunks, preset}`、`turn_id` 重複は `{ok, deduped:true}`。
-- `POST /api/talk`（local/phone）: `{text, channel?, turn_id?}` → `{ok, chunks, reply}`。
-  phone側は config の `allow_phone_talk` が無効だと403。
+- `POST /api/talk`（local/phone）: `{text, channel?, turn_id?, chat_id?, origin?,
+  resident_id?}` → `{ok, chunks, reply, tags, chat_id?}`。
+  phone側は config の `allow_phone_talk` が無効だと403（`space_token` 経由も同じ）。
+  `chat_id`（UUID形式、不正は400）を指定すると channel表を引かず、その
+  セッションへ直接送る。`channel` との同時指定は400。`origin` / `resident_id`
+  は `^[a-z0-9][a-z0-9_-]{0,31}$` のみ（不正は400）で、指定時は本文先頭に
+  `[musecity origin=... chat_id=... resident=...]` の機械ヘッダー行が付く
+  （subtitle表示には含めない）。応答の `tags` は返事チャンクの表情タグid列
+  （順序どおり、連続重複は畳む）、`chat_id` は指定時のみエコー。
+  `turn_id` 重複は `{ok, deduped:true}`。
 - `GET /api/voice` → `{current, presets:[{id,label,role?,engine?,speaker_id?,credit?}], role}`。
   `engine:"voicevox"` のプリセット（ずんだもん）はVOICEVOXエンジンで合成し、
   `credit`（例 `VOICEVOX:ずんだもん`）を選択中は表示する。

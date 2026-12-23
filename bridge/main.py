@@ -69,6 +69,12 @@ class TalkRequest(BaseModel):
     text: str
     channel: str | None = None
     turn_id: str | None = None
+    # MuseCityスペース経由の直指定（任意）。
+    # chat_id: 対応チャットのUUID。channelと同時指定は400。
+    # origin / resident_id: 機械ヘッダーに載せる識別子（厳格な文字種のみ）。
+    chat_id: str | None = None
+    origin: str | None = None
+    resident_id: str | None = None
 
 
 class SpeakRequest(BaseModel):
@@ -623,6 +629,28 @@ def _require_phone_auth(request: Request, authorization: str | None, query_token
         raise HTTPException(status_code=401, detail="Invalid phone token")
 
 
+def _require_phone_or_space_auth(
+    request: Request,
+    authorization: str | None,
+    query_token: str | None = None,
+    *,
+    allow_cookie: bool = False,
+) -> None:
+    """phone_tokenに加え、用途限定のspace_tokenも通す認証。
+
+    space_tokenが通るのはこのヘルパーを使う3ルートだけ
+    （GET /api/health・GET /api/chats・POST /api/talk）。
+    他のphone面ルートは従来どおりphone_token（と一部Cookie）のみ。
+    allow_cookieは従来Cookie可だったルート（GET /api/chats）の互換用。
+    """
+    given = _bearer_token(authorization, query_token)
+    if _token_ok(given, sec.phone_token) or _token_ok(given, sec.space_token):
+        return
+    if allow_cookie and _token_ok(request.cookies.get(AVATAR_COOKIE), _avatar_cookie_value()):
+        return
+    raise HTTPException(status_code=401, detail="Invalid phone token")
+
+
 AVATAR_COOKIE = "muse_avatar_session"
 
 
@@ -650,10 +678,66 @@ def _require_muse_auth(request: Request, authorization: str | None) -> None:
         raise HTTPException(status_code=401, detail="Invalid muse token")
 
 
+CHAT_ID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+# origin / resident_id は機械ヘッダー行にそのまま載るため、
+# 改行・空白・括弧等を一切許さない（行注入防止）。
+TALK_IDENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+def _validate_talk_target(req: TalkRequest) -> str | None:
+    """chat_id / origin / resident_id を検証し、正規化したchat_idを返す。
+
+    不正は400。channelとchat_idの同時指定も400（どちらへ送るか曖昧にしない）。
+    """
+    chat_id: str | None = None
+    if req.chat_id is not None:
+        if not CHAT_ID_RE.fullmatch(req.chat_id):
+            raise HTTPException(status_code=400, detail="chat_id must be a UUID")
+        chat_id = req.chat_id.lower()
+        if req.channel:
+            raise HTTPException(
+                status_code=400, detail="channel and chat_id are mutually exclusive"
+            )
+    for name, value in (("origin", req.origin), ("resident_id", req.resident_id)):
+        if value is not None and not TALK_IDENT_RE.fullmatch(value):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{name} must be 1-32 chars of lowercase letters, digits, '_' or '-'",
+            )
+    return chat_id
+
+
+def _musecity_header(req: TalkRequest, chat_id: str | None) -> str | None:
+    """スペース経由を示す機械ヘッダー行。検証済み値のみで組み立てる。"""
+    parts: list[str] = []
+    if req.origin:
+        parts.append(f"origin={req.origin}")
+    if chat_id:
+        parts.append(f"chat_id={chat_id}")
+    if req.resident_id:
+        parts.append(f"resident={req.resident_id}")
+    if not parts:
+        return None
+    return "[musecity " + " ".join(parts) + "]"
+
+
+def _expression_tags(chunks: list[UtteranceChunk]) -> list[str]:
+    """チャンク列から表情タグidを順序どおり抽出（連続重複は畳む）。"""
+    tags: list[str] = []
+    for chunk in chunks:
+        expr = chunk.expression
+        if expr and (not tags or tags[-1] != expr):
+            tags.append(expr)
+    return tags
+
+
 async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[str, Any]:
     text = req.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Empty text")
+    chat_id = _validate_talk_target(req)
     turn_id = req.turn_id or str(uuid.uuid4())
     if broker.seen_turn(turn_id):
         return {"ok": True, "deduped": True}
@@ -684,9 +768,15 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
         else ""
     )
     muse_text = f"[voice-role: {role['id']} v{role['version']}{preset_token}]\n{text}"
+    musecity_header = _musecity_header(req, chat_id)
+    if musecity_header:
+        # スペース経由の印。subtitle表示には含めない（textのまま）。
+        muse_text = f"{musecity_header}\n{muse_text}"
     broker.thinking_count += 1
     try:
-        ch, reply = await muse.send_message(muse_text, channel_id=req.channel)
+        ch, reply = await muse.send_message(
+            muse_text, channel_id=req.channel, session_uuid=chat_id
+        )
     finally:
         broker.thinking_count -= 1
         if not jiritsu_fire:
@@ -702,7 +792,10 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
             },
         )
         await broker.broadcast("status", {"state": "idle"})
-        return {"ok": False, "timed_out": True}
+        result: dict[str, Any] = {"ok": False, "timed_out": True}
+        if chat_id:
+            result["chat_id"] = chat_id
+        return result
 
     if not reply.ok:
         await broker.broadcast("error", {"message": f"Muse通信エラー: {reply.error}"})
@@ -719,12 +812,20 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
         "subtitle",
         {"turn_id": turn_id, "role": "muse", "channel": ch.id, "text": display_text},
     )
+    # 表情タグ列はスペース側の立ち絵切り替え用。既存フィールドは不変。
+    tags = _expression_tags(chunks)
     if not chunks:
         await broker.broadcast("status", {"state": "idle"})
-        return {"ok": True, "chunks": 0, "reply": display_text}
+        result = {"ok": True, "chunks": 0, "reply": display_text, "tags": tags}
+        if chat_id:
+            result["chat_id"] = chat_id
+        return result
 
     await broker.enqueue_chunks(chunks)
-    return {"ok": True, "chunks": len(chunks), "reply": display_text}
+    result = {"ok": True, "chunks": len(chunks), "reply": display_text, "tags": tags}
+    if chat_id:
+        result["chat_id"] = chat_id
+    return result
 
 
 def _jiritsu_snapshot() -> dict[str, Any]:
@@ -1553,7 +1654,7 @@ phone_app = FastAPI(title="Muse Bridge Phone (8767)")
 
 @phone_app.get("/api/health")
 async def phone_health(request: Request, authorization: str | None = Header(default=None)):
-    _require_phone_auth(request, authorization)
+    _require_phone_or_space_auth(request, authorization)
     return {
         "ok": True,
         "voice": tts.current_preset_id,
@@ -1672,7 +1773,7 @@ async def phone_channels(request: Request, authorization: str | None = Header(de
 
 @phone_app.post("/api/talk")
 async def phone_talk(req: TalkRequest, request: Request, authorization: str | None = Header(default=None)):
-    _require_phone_auth(request, authorization)
+    _require_phone_or_space_auth(request, authorization)
     if not cfg.allow_phone_talk:
         raise HTTPException(status_code=403, detail="Phone talk is disabled in config")
     return await _handle_talk(req)
@@ -1730,7 +1831,7 @@ async def phone_avatar_file(avatar_id: str, rel_path: str, request: Request, aut
 
 @phone_app.get("/api/chats")
 async def phone_list_chats(request: Request, authorization: str | None = Header(default=None)):
-    _require_phone_auth_or_cookie(request, authorization)
+    _require_phone_or_space_auth(request, authorization, allow_cookie=True)
     return await asyncio.to_thread(_residents_snapshot)
 
 
