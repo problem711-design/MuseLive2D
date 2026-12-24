@@ -106,7 +106,7 @@ class TalkTargetValidationTest(unittest.TestCase):
         )
         self.assertEqual(
             main._musecity_header(req, CHAT_ID),
-            f"[musecity origin=musecity-space chat_id={CHAT_ID} resident=opeko]",
+            "[musecity resident=opeko]",
         )
         plain = main.TalkRequest(text="やあ")
         self.assertIsNone(main._musecity_header(plain, None))
@@ -179,10 +179,10 @@ class SpaceTalkIntegrationTest(unittest.TestCase):
         lines = args[0].splitlines()
         self.assertEqual(
             lines[0],
-            f"[musecity origin=musecity-space chat_id={CHAT_ID} resident=opeko]",
+            "[musecity resident=opeko]",
         )
-        self.assertTrue(lines[1].startswith("[voice-role:"))
-        self.assertEqual(lines[2], "やあ")
+        # 住人付きtalkはvoice-role行なし（住人がロールを決める）
+        self.assertEqual(lines[1], "やあ")
         # subtitle表示にヘッダーは混ざらない
         user_subs = [
             c.args[1]
@@ -216,7 +216,7 @@ class SpaceTalkIntegrationTest(unittest.TestCase):
             )
         self.assertEqual(r.status_code, 200)
         self.assertEqual(m_enq.call_args.kwargs["preset_id"], "muse-male-low")
-        self.assertIn("preset=muse-male-low", m_send.call_args.args[0].splitlines()[1])
+        self.assertEqual(m_send.call_args.args[0].splitlines()[0], "[musecity resident=makun]")
 
     def test_no_resident_keeps_app_setting(self):
         self.assertIsNone(main._resident_preset_id(None))

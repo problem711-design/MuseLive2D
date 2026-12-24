@@ -728,17 +728,16 @@ def _validate_talk_target(req: TalkRequest) -> str | None:
 
 
 def _musecity_header(req: TalkRequest, chat_id: str | None) -> str | None:
-    """スペース経由を示す機械ヘッダー行。検証済み値のみで組み立てる。"""
-    parts: list[str] = []
-    if req.origin:
-        parts.append(f"origin={req.origin}")
-    if chat_id:
-        parts.append(f"chat_id={chat_id}")
+    """スペース経由を示す機械ヘッダー行。検証済み値のみで組み立てる。
+
+    ログに残るため最小限にする: chat_idはセッション自体が示すので載せない。
+    resident付きなら [musecity resident=<id>] のみ。
+    """
     if req.resident_id:
-        parts.append(f"resident={req.resident_id}")
-    if not parts:
-        return None
-    return "[musecity " + " ".join(parts) + "]"
+        return f"[musecity resident={req.resident_id}]"
+    if req.origin:
+        return f"[musecity origin={req.origin}]"
+    return None
 
 
 def _expression_tags(chunks: list[UtteranceChunk]) -> list[str]:
@@ -787,11 +786,16 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
         if VOICE_ID_RE.fullmatch(effective_preset_id or "")
         else ""
     )
-    muse_text = f"[voice-role: {role['id']} v{role['version']}{preset_token}]\n{text}"
     musecity_header = _musecity_header(req, chat_id)
-    if musecity_header:
-        # スペース経由の印。subtitle表示には含めない（textのまま）。
-        muse_text = f"{musecity_header}\n{muse_text}"
+    if resident_preset_id:
+        # 住人付きtalkは住人がロールと声を決めるため、voice-role行は
+        # 冗長でログのトークンを食うだけなので付けない。
+        muse_text = f"{musecity_header}\n{text}"
+    else:
+        muse_text = f"[voice-role: {role['id']} v{role['version']}{preset_token}]\n{text}"
+        if musecity_header:
+            # スペース経由の印。subtitle表示には含めない（textのまま）。
+            muse_text = f"{musecity_header}\n{muse_text}"
     broker.thinking_count += 1
     try:
         ch, reply = await muse.send_message(
