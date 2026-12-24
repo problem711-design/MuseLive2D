@@ -137,6 +137,11 @@
     "method": "DELETE",
     "path": "/api/chats/{chat_id}",
     "auth": "local_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/roles",
+    "auth": "local_token"
    }
   ],
   "muse": [
@@ -198,6 +203,16 @@
    {
     "method": "GET",
     "path": "/api/approval/{approval_id}",
+    "auth": "muse_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/roles",
+    "auth": "muse_token"
+   },
+   {
+    "method": "POST",
+    "path": "/api/roles/sync",
     "auth": "muse_token"
    }
   ],
@@ -321,6 +336,16 @@
     "method": "DELETE",
     "path": "/api/chats/{chat_id}",
     "auth": "phone_token"
+   },
+   {
+    "method": "GET",
+    "path": "/api/roles",
+    "auth": "phone_or_space_token_or_cookie"
+   },
+   {
+    "method": "GET",
+    "path": "/api/recent",
+    "auth": "phone_or_space_token"
    }
   ]
  },

@@ -23,6 +23,16 @@ NAME_MAX_LEN = 80
 ROLE_MAX_LEN = 32
 VALID_MODES = frozenset({"unassigned", "fixed", "selected"})
 VALID_ACTORS = frozenset({"app", "muse"})
+ROLE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+VALID_SCOPES = frozenset({"resident", "common"})
+VALID_CHAT_STATUSES = frozenset({"active", "archived", "missing"})
+VALID_ROLE_SOURCES = frozenset({"manual", "inferred", "none"})
+# 街（スペース）に出さない既定のチャット名。移行時に expose_to_space=false。
+SPACE_HIDDEN_NAMES = frozenset({"二人の部屋"})
+
+
+def _default_expose(name: str | None) -> bool:
+    return name not in SPACE_HIDDEN_NAMES
 
 
 def _now_iso() -> str:
@@ -103,13 +113,43 @@ def normalize_avatar(raw: Any) -> str | None:
     return val
 
 
+def normalize_scope(raw: Any) -> str:
+    if not isinstance(raw, str) or raw not in VALID_SCOPES:
+        raise ValueError("invalid_scope")
+    return raw
+
+
+def normalize_chat_status(raw: Any) -> str:
+    if not isinstance(raw, str) or raw not in VALID_CHAT_STATUSES:
+        raise ValueError("invalid_chat_status")
+    return raw
+
+
+def normalize_role_source(raw: Any) -> str:
+    if not isinstance(raw, str) or raw not in VALID_ROLE_SOURCES:
+        raise ValueError("invalid_role_source")
+    return raw
+
+
+def normalize_bool(raw: Any, field: str) -> bool:
+    if not isinstance(raw, bool):
+        raise ValueError(f"invalid_{field}")
+    return raw
+
+
+def normalize_sort_order(raw: Any) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int) or not -10000 <= raw <= 10000:
+        raise ValueError("invalid_sort_order")
+    return raw
+
+
 class ChatResidentStore:
     """チャット住人対応表（bridge/chat_residents.json）の一元ストア。"""
 
     def __init__(self, path: Path | None = None) -> None:
         self.path: Path = path or CHAT_RESIDENTS_PATH
         self._lock = threading.RLock()
-        self._data: dict[str, Any] = {"schema_version": 1, "chats": {}}
+        self._data: dict[str, Any] = {"schema_version": 1, "chats": {}, "roles": {}}
 
     def _save_locked(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -140,6 +180,12 @@ class ChatResidentStore:
         last_seen_at: str | None = None,
         last_blocked_at: str | None = None,
         blocked_count: int = 0,
+        scope: str = "resident",
+        sort_order: int = 0,
+        is_default: bool = False,
+        expose_to_space: bool | None = None,
+        chat_status: str = "active",
+        role_source: str | None = None,
     ) -> dict[str, Any]:
         ts = now_iso or _now_iso()
         return {
@@ -156,6 +202,16 @@ class ChatResidentStore:
             "last_seen_at": last_seen_at,
             "last_blocked_at": last_blocked_at,
             "blocked_count": blocked_count,
+            "scope": scope,
+            "sort_order": sort_order,
+            "is_default": is_default,
+            "expose_to_space": _default_expose(name)
+            if expose_to_space is None
+            else expose_to_space,
+            "chat_status": chat_status,
+            "role_source": role_source
+            if role_source is not None
+            else ("manual" if role else "none"),
         }
 
     def load_or_migrate(self, cfg: BridgeConfig) -> None:
@@ -197,8 +253,40 @@ class ChatResidentStore:
                     copied.setdefault("last_seen_at", None)
                     copied.setdefault("last_blocked_at", None)
                     copied.setdefault("blocked_count", 0)
+                    copied.setdefault("scope", "resident")
+                    copied.setdefault("sort_order", 0)
+                    copied.setdefault("is_default", False)
+                    copied.setdefault(
+                        "expose_to_space", _default_expose(copied.get("name"))
+                    )
+                    copied.setdefault("chat_status", "active")
+                    copied.setdefault(
+                        "role_source", "manual" if copied.get("role") else "none"
+                    )
                     chats[cid] = copied
-                self._data = {"schema_version": 1, "chats": chats}
+                roles_raw = raw.get("roles") or {}
+                if not isinstance(roles_raw, dict):
+                    raise RuntimeError(
+                        f"Invalid roles in {self.path}; refusing to overwrite"
+                    )
+                roles: dict[str, dict[str, Any]] = {}
+                for rid, rentry in roles_raw.items():
+                    if (
+                        not isinstance(rid, str)
+                        or not ROLE_ID_RE.fullmatch(rid)
+                        or not isinstance(rentry, dict)
+                    ):
+                        raise RuntimeError(
+                            f"Invalid role entry in {self.path}: {rid!r}"
+                        )
+                    rcopied = copy.deepcopy(rentry)
+                    rcopied["role_id"] = rid
+                    rcopied.setdefault("display_name", rid)
+                    rcopied.setdefault("default_voice", None)
+                    rcopied.setdefault("default_avatar", None)
+                    rcopied.setdefault("active", True)
+                    roles[rid] = rcopied
+                self._data = {"schema_version": 1, "chats": chats, "roles": roles}
                 return
 
             # 初回移行（chat_residents.json が存在しない場合のみ）
@@ -267,7 +355,7 @@ class ChatResidentStore:
                     now_iso=now_iso,
                 )
 
-            self._data = {"schema_version": 1, "chats": chats}
+            self._data = {"schema_version": 1, "chats": chats, "roles": {}}
             self._save_locked()
 
     def resolve_for_speak(
@@ -424,6 +512,26 @@ class ChatResidentStore:
                 "message": "このチャットの種別が不正なため発話を止めました。",
             }
 
+    def _role_active(self, role: str | None) -> bool:
+        if not role:
+            return False
+        entry = self._data.get("roles", {}).get(role)
+        return bool(entry and entry.get("active", True))
+
+    def _validate_role_and_expose(
+        self, *, role: str | None, scope: str, expose: bool, role_touched: bool
+    ) -> None:
+        """カタログ同期後は未知ロール保存を拒否。公開ONはactiveロールかcommon必須。
+
+        カタログ未同期（空）の間は移行期として従来値を許す。既存の未知値は
+        触らなければ保持され、snapshot の role_valid=false で警告対象になる。
+        """
+        roles = self._data.get("roles", {})
+        if role_touched and role is not None and roles and role not in roles:
+            raise ValueError("unknown_role")
+        if expose and scope != "common" and roles and not self._role_active(role):
+            raise ValueError("expose_requires_active_role_or_common")
+
     def _upsert_locked(
         self,
         chat_id: str,
@@ -456,6 +564,21 @@ class ChatResidentStore:
         norm_preset = normalize_preset(patch["preset"]) if has_preset else None
         norm_avatar = normalize_avatar(patch["avatar"]) if has_avatar else None
         norm_role = normalize_role(patch["role"]) if has_role else None
+        meta: dict[str, Any] = {}
+        if "scope" in patch and patch["scope"] is not None:
+            meta["scope"] = normalize_scope(patch["scope"])
+        if "sort_order" in patch and patch["sort_order"] is not None:
+            meta["sort_order"] = normalize_sort_order(patch["sort_order"])
+        if "is_default" in patch and patch["is_default"] is not None:
+            meta["is_default"] = normalize_bool(patch["is_default"], "is_default")
+        if "expose_to_space" in patch and patch["expose_to_space"] is not None:
+            meta["expose_to_space"] = normalize_bool(
+                patch["expose_to_space"], "expose_to_space"
+            )
+        if "chat_status" in patch and patch["chat_status"] is not None:
+            meta["chat_status"] = normalize_chat_status(patch["chat_status"])
+        if "role_source" in patch and patch["role_source"] is not None:
+            meta["role_source"] = normalize_role_source(patch["role_source"])
 
         chats: dict[str, dict[str, Any]] = self._data["chats"]
         existing = chats.get(cid)
@@ -473,6 +596,12 @@ class ChatResidentStore:
                     raise ValueError("preset_required_for_fixed")
                 if valid_presets is not None and preset not in valid_presets:
                     raise ValueError("invalid_preset")
+            self._validate_role_and_expose(
+                role=role,
+                scope=meta.get("scope", "resident"),
+                expose=meta.get("expose_to_space", _default_expose(norm_name)),
+                role_touched=has_role,
+            )
             entry = self._make_entry(
                 cid,
                 name=norm_name,
@@ -483,8 +612,16 @@ class ChatResidentStore:
                 assignment_source=actor if has_assignment else None,
                 name_source=actor if has_name and norm_name is not None else None,
                 now_iso=now_iso,
+                scope=meta.get("scope", "resident"),
+                sort_order=meta.get("sort_order", 0),
+                is_default=meta.get("is_default", False),
+                expose_to_space=meta.get("expose_to_space"),
+                chat_status=meta.get("chat_status", "active"),
+                role_source=meta.get("role_source"),
             )
             chats[cid] = entry
+            if entry["is_default"]:
+                self._clear_other_defaults(cid)
             return {
                 "chat_id": cid,
                 "action": "created",
@@ -566,7 +703,41 @@ class ChatResidentStore:
                     next_blocked_count = 0
                     next_last_blocked_at = None
 
-        changed = name_changed or assignment_changed
+        # メタデータ（scope/公開/状態等）は割り当て所有権と独立に反映する。
+        # 名前syncでarchived化やcommon化を流せるようにするため。
+        next_meta = {
+            "scope": existing.get("scope", "resident"),
+            "sort_order": existing.get("sort_order", 0),
+            "is_default": existing.get("is_default", False),
+            "expose_to_space": existing.get(
+                "expose_to_space", _default_expose(existing.get("name"))
+            ),
+            "chat_status": existing.get("chat_status", "active"),
+            "role_source": existing.get(
+                "role_source", "manual" if existing.get("role") else "none"
+            ),
+        }
+        next_meta.update(meta)
+        if has_role and not kept_app_assignment and "role_source" not in meta:
+            next_meta["role_source"] = "manual" if next_role else "none"
+        if not next_role:
+            next_meta["role_source"] = "none"
+        meta_changed = any(
+            next_meta[k] != existing.get(k) for k in next_meta
+        )
+        # 公開検証は、公開/範囲/ロールに触れた時だけ行う（既存の移行状態で
+        # 名前だけの更新まで弾かない）。
+        if meta.keys() & {"expose_to_space", "scope"} or (
+            has_role and not kept_app_assignment
+        ):
+            self._validate_role_and_expose(
+                role=next_role,
+                scope=next_meta["scope"],
+                expose=bool(next_meta["expose_to_space"]),
+                role_touched=has_role and not kept_app_assignment,
+            )
+
+        changed = name_changed or assignment_changed or meta_changed
         if changed:
             existing["name"] = next_name
             existing["name_source"] = next_name_source
@@ -577,12 +748,15 @@ class ChatResidentStore:
             existing["assignment_source"] = next_assignment_source
             existing["blocked_count"] = next_blocked_count
             existing["last_blocked_at"] = next_last_blocked_at
+            existing.update(next_meta)
             existing["updated_at"] = now_iso
+            if existing.get("is_default"):
+                self._clear_other_defaults(cid)
 
         if kept_app_assignment:
             action = "kept_app"
             reason: str | None = "assignment_owned_by_app"
-        elif assignment_changed:
+        elif assignment_changed or meta_changed:
             action = "updated"
             reason = None
         elif name_changed:
@@ -605,6 +779,165 @@ class ChatResidentStore:
             "changed": changed,
             "entry": copy.deepcopy(existing),
         }
+
+    def _clear_other_defaults(self, keep_chat_id: str) -> None:
+        for cid, entry in self._data["chats"].items():
+            if cid != keep_chat_id and entry.get("is_default"):
+                entry["is_default"] = False
+
+    def sync_roles(
+        self, items: list[dict[str, Any]], *, force: bool = False
+    ) -> dict[str, Any]:
+        """ロールカタログ同期（Muse専用経路から呼ぶ）。
+
+        全件を正として upsert し、載っていない既存ロールは物理削除せず
+        active=false にする。空配列・active大幅減は force 無しでは中断。
+        """
+        if not items:
+            raise ValueError("empty_role_catalog")
+        normalized: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in items:
+            rid = item.get("role_id")
+            if not isinstance(rid, str) or not ROLE_ID_RE.fullmatch(rid.strip()):
+                raise ValueError("invalid_role_id")
+            rid = rid.strip()
+            if rid in seen:
+                raise ValueError("duplicate_role_id")
+            seen.add(rid)
+            display = normalize_name(item.get("display_name"))
+            if display is None:
+                raise ValueError("display_name_required")
+            normalized.append(
+                {
+                    "role_id": rid,
+                    "display_name": display,
+                    "default_voice": normalize_preset(item.get("default_voice")),
+                    "default_avatar": normalize_avatar(item.get("default_avatar")),
+                    "active": normalize_bool(item.get("active", True), "active"),
+                }
+            )
+        with self._lock:
+            roles: dict[str, dict[str, Any]] = self._data.setdefault("roles", {})
+            existing_active = sum(1 for r in roles.values() if r.get("active", True))
+            new_active = sum(1 for r in normalized if r["active"])
+            if (
+                not force
+                and existing_active >= 2
+                and new_active * 2 < existing_active
+            ):
+                raise ValueError("role_catalog_shrink_requires_force")
+            changed = False
+            now_iso = _now_iso()
+            for entry in normalized:
+                prev = roles.get(entry["role_id"])
+                merged = {**entry, "updated_at": now_iso}
+                if prev is None or any(
+                    prev.get(k) != merged[k]
+                    for k in ("display_name", "default_voice", "default_avatar", "active")
+                ):
+                    roles[entry["role_id"]] = merged
+                    changed = True
+            deactivated = 0
+            for rid, entry in roles.items():
+                if rid not in seen and entry.get("active", True):
+                    entry["active"] = False
+                    entry["updated_at"] = now_iso
+                    deactivated += 1
+                    changed = True
+            if changed:
+                self._save_locked()
+            return {
+                "ok": True,
+                "changed": changed,
+                "roles": self.roles_snapshot(),
+                "active_count": sum(
+                    1 for r in roles.values() if r.get("active", True)
+                ),
+                "deactivated": deactivated,
+            }
+
+    def roles_snapshot(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                copy.deepcopy(r)
+                for r in sorted(
+                    self._data.get("roles", {}).values(),
+                    key=lambda r: (not r.get("active", True), r["role_id"]),
+                )
+            ]
+
+    def role_default_voice(self, role_id: str | None) -> str | None:
+        with self._lock:
+            entry = self._data.get("roles", {}).get(role_id or "")
+            if entry and entry.get("active", True):
+                voice = entry.get("default_voice")
+                return voice if isinstance(voice, str) else None
+            return None
+
+    def _space_visible(self, entry: dict[str, Any]) -> bool:
+        if not entry.get("expose_to_space", _default_expose(entry.get("name"))):
+            return False
+        if entry.get("chat_status", "active") != "active":
+            return False
+        if entry.get("scope", "resident") == "common":
+            return True
+        roles = self._data.get("roles", {})
+        if not roles:  # カタログ未同期の移行期
+            return bool(entry.get("role"))
+        return self._role_active(entry.get("role"))
+
+    def space_snapshot(self) -> dict[str, Any]:
+        """スペース限定トークン向け最小列（公開・activeのみ）。"""
+        with self._lock:
+            chats = [
+                {
+                    "chat_id": e["chat_id"],
+                    "name": e.get("name"),
+                    "role": e.get("role"),
+                    "scope": e.get("scope", "resident"),
+                    "sort_order": e.get("sort_order", 0),
+                    "is_default": bool(e.get("is_default", False)),
+                }
+                for e in self._data["chats"].values()
+                if self._space_visible(e)
+            ]
+            chats.sort(
+                key=lambda c: (c["sort_order"], (c["name"] or "").lower(), c["chat_id"])
+            )
+            roles = [
+                {
+                    "role_id": r["role_id"],
+                    "display_name": r.get("display_name"),
+                    "default_voice": r.get("default_voice"),
+                    "default_avatar": r.get("default_avatar"),
+                }
+                for r in self.roles_snapshot()
+                if r.get("active", True)
+            ]
+            return {"schema_version": 1, "chats": chats, "roles": roles}
+
+    def space_talk_guard(self, chat_id: str) -> tuple[int, str] | None:
+        """スペース経由talkの宛先検査。Noneなら可、(status, 日本語)なら拒否。"""
+        with self._lock:
+            entry = self._data["chats"].get(chat_id)
+            if entry is None or not entry.get(
+                "expose_to_space", _default_expose(entry.get("name") if entry else None)
+            ):
+                return (409, "この話題は街に公開されていないため送信できません。話題を選び直してください。")
+            if entry.get("chat_status", "active") != "active":
+                return (410, "この話題のチャットはアーカイブ済みか見つからないため送信できません。話題を選び直してください。")
+            if not self._space_visible(entry):
+                return (409, "この話題は住人が未設定のため送信できません。話題を選び直してください。")
+            return None
+
+    def space_visible_chat_ids(self) -> set[str]:
+        with self._lock:
+            return {
+                cid
+                for cid, e in self._data["chats"].items()
+                if self._space_visible(e)
+            }
 
     def upsert_chat(
         self,
@@ -709,9 +1042,19 @@ class ChatResidentStore:
                     copied["preset_valid"] = True
                 else:
                     copied["preset_valid"] = copied.get("preset") in valid_presets
+                role = copied.get("role")
+                copied["role_valid"] = (
+                    True
+                    if role is None
+                    else role in self._data.get("roles", {})
+                    and bool(
+                        self._data["roles"][role].get("active", True)
+                    )
+                )
                 entries.append(copied)
             return {
                 "schema_version": 1,
                 "unassigned_count": unassigned_count,
                 "chats": entries,
+                "roles": self.roles_snapshot(),
             }

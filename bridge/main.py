@@ -186,6 +186,12 @@ class ChatResidentUpdateRequest(BaseModel):
     preset: str | None = None
     avatar: str | None = None
     role: str | None = None
+    scope: str | None = None
+    sort_order: int | None = None
+    is_default: bool | None = None
+    expose_to_space: bool | None = None
+    chat_status: str | None = None
+    role_source: str | None = None
 
 
 class ChatResidentSyncItem(BaseModel):
@@ -195,10 +201,29 @@ class ChatResidentSyncItem(BaseModel):
     preset: str | None = None
     avatar: str | None = None
     role: str | None = None
+    scope: str | None = None
+    sort_order: int | None = None
+    is_default: bool | None = None
+    expose_to_space: bool | None = None
+    chat_status: str | None = None
+    role_source: str | None = None
 
 
 class ChatResidentSyncRequest(BaseModel):
     chats: list[ChatResidentSyncItem]
+
+
+class RoleCatalogItem(BaseModel):
+    role_id: str
+    display_name: str
+    default_voice: str | None = None
+    default_avatar: str | None = None
+    active: bool = True
+
+
+class RoleCatalogSyncRequest(BaseModel):
+    roles: list[RoleCatalogItem]
+    force: bool = False
 
 
 def _validate_voice_id(preset_id: str) -> str:
@@ -641,19 +666,23 @@ def _require_phone_or_space_auth(
     query_token: str | None = None,
     *,
     allow_cookie: bool = False,
-) -> None:
+) -> str:
     """phone_tokenに加え、用途限定のspace_tokenも通す認証。
 
-    space_tokenが通るのはこのヘルパーを使う3ルートだけ
-    （GET /api/health・GET /api/chats・POST /api/talk）。
+    space_tokenが通るのはこのヘルパーを使うルートだけ
+    （GET /api/health・GET /api/chats・GET /api/roles・POST /api/talk・
+    GET /api/recent）。space_token時は公開範囲の絞り込みが入る。
     他のphone面ルートは従来どおりphone_token（と一部Cookie）のみ。
     allow_cookieは従来Cookie可だったルート（GET /api/chats）の互換用。
+    戻り値は認証種別（"phone" / "space" / "cookie"）。
     """
     given = _bearer_token(authorization, query_token)
-    if _token_ok(given, sec.phone_token) or _token_ok(given, sec.space_token):
-        return
+    if _token_ok(given, sec.phone_token):
+        return "phone"
+    if _token_ok(given, sec.space_token):
+        return "space"
     if allow_cookie and _token_ok(request.cookies.get(AVATAR_COOKIE), _avatar_cookie_value()):
-        return
+        return "cookie"
     raise HTTPException(status_code=401, detail="Invalid phone token")
 
 
@@ -703,8 +732,14 @@ RESIDENT_PRESETS = {
 
 
 def _resident_preset_id(resident_id: str | None) -> str | None:
-    """住人に対応する登録済みプリセットid。未対応・未登録ならNone。"""
-    preset_id = RESIDENT_PRESETS.get(resident_id or "")
+    """住人に対応する登録済みプリセットid。未対応・未登録ならNone。
+
+    ロールカタログの default_voice が正本。カタログ未同期の間だけ
+    従来の固定表へフォールバックする。
+    """
+    preset_id = residents.role_default_voice(resident_id) or RESIDENT_PRESETS.get(
+        resident_id or ""
+    )
     if preset_id and preset_id in tts.valid_preset_ids():
         return preset_id
     return None
@@ -1283,7 +1318,11 @@ async def _resolve_speak_resident(
 
 def _patch_from_update_req(req: ChatResidentUpdateRequest) -> dict[str, Any]:
     patch: dict[str, Any] = {}
-    for field in ("name", "mode", "preset", "avatar", "role"):
+    for field in (
+        "name", "mode", "preset", "avatar", "role",
+        "scope", "sort_order", "is_default", "expose_to_space",
+        "chat_status", "role_source",
+    ):
         if field in req.model_fields_set:
             patch[field] = getattr(req, field)
     return patch
@@ -1382,6 +1421,12 @@ async def local_avatar_file(avatar_id: str, rel_path: str, request: Request, aut
 async def local_list_chats(request: Request, authorization: str | None = Header(default=None)):
     _require_local_auth(request, authorization)
     return await asyncio.to_thread(_residents_snapshot)
+
+
+@local_app.get("/api/roles")
+async def local_list_roles(request: Request, authorization: str | None = Header(default=None)):
+    _require_local_auth(request, authorization)
+    return {"ok": True, "roles": await asyncio.to_thread(residents.roles_snapshot)}
 
 
 @local_app.put("/api/chats/{chat_id}")
@@ -1587,7 +1632,11 @@ async def muse_sync_chats(req: ChatResidentSyncRequest, request: Request, author
     items: list[dict[str, Any]] = []
     for item in req.chats:
         d: dict[str, Any] = {"chat_id": item.chat_id}
-        for field in ("name", "mode", "preset", "avatar", "role"):
+        for field in (
+            "name", "mode", "preset", "avatar", "role",
+            "scope", "sort_order", "is_default", "expose_to_space",
+            "chat_status", "role_source",
+        ):
             if field in item.model_fields_set:
                 d[field] = getattr(item, field)
         items.append(d)
@@ -1600,6 +1649,30 @@ async def muse_sync_chats(req: ChatResidentSyncRequest, request: Request, author
         snap = await asyncio.to_thread(_residents_snapshot)
     changed = bool(res.pop("changed", False))
     if changed:
+        await broker.broadcast("chat_residents_changed", snap)
+    return res
+
+
+@muse_app.get("/api/roles")
+async def muse_list_roles(request: Request, authorization: str | None = Header(default=None)):
+    _require_muse_auth(request, authorization)
+    return {"ok": True, "roles": await asyncio.to_thread(residents.roles_snapshot)}
+
+
+@muse_app.post("/api/roles/sync")
+async def muse_sync_roles(req: RoleCatalogSyncRequest, request: Request, authorization: str | None = Header(default=None)):
+    """ロールカタログ同期（Muse専用）。空配列・active大幅減はforce無しで400。"""
+    _require_muse_auth(request, authorization)
+    items = [item.model_dump() for item in req.roles]
+    async with _chat_residents_lock:
+        try:
+            res = await asyncio.to_thread(
+                residents.sync_roles, items, force=req.force
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        snap = await asyncio.to_thread(_residents_snapshot)
+    if res["changed"]:
         await broker.broadcast("chat_residents_changed", snap)
     return res
 
@@ -1846,9 +1919,14 @@ async def phone_channels(request: Request, authorization: str | None = Header(de
 
 @phone_app.post("/api/talk")
 async def phone_talk(req: TalkRequest, request: Request, authorization: str | None = Header(default=None)):
-    _require_phone_or_space_auth(request, authorization)
+    auth_kind = _require_phone_or_space_auth(request, authorization)
     if not cfg.allow_phone_talk:
         raise HTTPException(status_code=403, detail="Phone talk is disabled in config")
+    if auth_kind == "space" and req.chat_id:
+        chat_id = _validate_talk_target(req)
+        guard = await asyncio.to_thread(residents.space_talk_guard, chat_id)
+        if guard is not None:
+            raise HTTPException(status_code=guard[0], detail=guard[1])
     return await _handle_talk(req)
 
 
@@ -1858,10 +1936,17 @@ async def phone_recent(request: Request, since: int = 0, authorization: str | No
 
     ログ表示は読み上げた会話だけ（ボイスアプリ方式）。全文はチャット側。
     """
-    _require_phone_or_space_auth(request, authorization)
+    auth_kind = _require_phone_or_space_auth(request, authorization)
+    visible_ids = (
+        await asyncio.to_thread(residents.space_visible_chat_ids)
+        if auth_kind == "space"
+        else None
+    )
     events = []
     for event_id, ts, event, data, phone_data in broker._recent_sse_events:
         if event_id <= since or event != "speak":
+            continue
+        if visible_ids is not None and data.get("chat_id") not in visible_ids:
             continue
         events.append({
             "id": event_id,
@@ -1925,8 +2010,29 @@ async def phone_avatar_file(avatar_id: str, rel_path: str, request: Request, aut
 
 @phone_app.get("/api/chats")
 async def phone_list_chats(request: Request, authorization: str | None = Header(default=None)):
-    _require_phone_or_space_auth(request, authorization, allow_cookie=True)
+    auth_kind = _require_phone_or_space_auth(request, authorization, allow_cookie=True)
+    if auth_kind == "space":
+        # スペース限定トークンには公開・activeな話題だけを最小列で返す
+        return await asyncio.to_thread(residents.space_snapshot)
     return await asyncio.to_thread(_residents_snapshot)
+
+
+@phone_app.get("/api/roles")
+async def phone_list_roles(request: Request, authorization: str | None = Header(default=None)):
+    auth_kind = _require_phone_or_space_auth(request, authorization, allow_cookie=True)
+    roles = await asyncio.to_thread(residents.roles_snapshot)
+    if auth_kind == "space":
+        roles = [
+            {
+                "role_id": r["role_id"],
+                "display_name": r.get("display_name"),
+                "default_voice": r.get("default_voice"),
+                "default_avatar": r.get("default_avatar"),
+            }
+            for r in roles
+            if r.get("active", True)
+        ]
+    return {"ok": True, "roles": roles}
 
 
 @phone_app.put("/api/chats/{chat_id}")
