@@ -746,6 +746,31 @@ def _musecity_header(req: TalkRequest, chat_id: str | None) -> str | None:
     return None
 
 
+def _needs_resident_header(
+    chat_id: str | None, resident_id: str | None, resident_preset: str | None
+) -> bool:
+    """住人を本文ヘッダーで渡す必要があるか。
+
+    固定割り当てのチャットでは、チャット自体から住人／声を判断できるため
+    ヘッダーを付けない。一方、MuseCity雑談のような未登録・共有チャットや、
+    固定割り当てと違う住人が話しかけた場合は、受け側が誰のロールと声で
+    返すべきか判断できないため、最小限の resident 行だけを付ける。
+    """
+    if not chat_id or not resident_id or not resident_preset:
+        return False
+    snapshot = _residents_snapshot()
+    entry = next(
+        (c for c in snapshot.get("chats", []) if c.get("chat_id") == chat_id),
+        None,
+    )
+    if entry is None or entry.get("mode") != "fixed":
+        return True
+    if entry.get("preset") != resident_preset:
+        return True
+    role = entry.get("role")
+    return bool(role and role != resident_id)
+
+
 def _expression_tags(chunks: list[UtteranceChunk]) -> list[str]:
     """チャンク列から表情タグidを順序どおり抽出（連続重複は畳む）。"""
     tags: list[str] = []
@@ -794,10 +819,14 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
     )
     musecity_header = _musecity_header(req, chat_id)
     if resident_preset_id:
-        # 住人付きtalkはヘッダーを一切付けない。住人がロールと声を
-        # ブリッジ側で決めるため、ログにも画面にも機械行を残さない。
-        # エージェント側はgadget経由メッセージでミラー音声を止める。
-        muse_text = text
+        # 住人付きtalkは原則ヘッダーを付けない。固定割り当てのチャットでは
+        # チャット自体から住人を判断できるため、ログにも画面にも機械行を
+        # 残さない。ただし未登録の共有チャット（MuseCity雑談）など、受け側が
+        # 話しかけられた住人を判断できない場合だけ最小限の行を付ける。
+        if _needs_resident_header(chat_id, req.resident_id, resident_preset_id):
+            muse_text = f"[musecity resident={req.resident_id}]\n{text}"
+        else:
+            muse_text = text
     else:
         muse_text = f"[voice-role: {role['id']} v{role['version']}{preset_token}]\n{text}"
         if musecity_header:

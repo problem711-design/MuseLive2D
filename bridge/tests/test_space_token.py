@@ -154,6 +154,20 @@ class SpaceTalkIntegrationTest(unittest.TestCase):
             ) as m_send,
             patch.object(main.broker, "broadcast", new=AsyncMock()) as m_bcast,
             patch.object(main.broker, "enqueue_chunks", new=AsyncMock()),
+            patch.object(
+                main,
+                "_residents_snapshot",
+                return_value={
+                    "chats": [
+                        {
+                            "chat_id": CHAT_ID,
+                            "mode": "fixed",
+                            "preset": "muse",
+                            "role": "opeko",
+                        }
+                    ]
+                },
+            ),
         ):
             r = self.client.post(
                 "/api/talk", headers=headers or _space_headers(), json=body
@@ -180,7 +194,7 @@ class SpaceTalkIntegrationTest(unittest.TestCase):
         args, kwargs = m_send.call_args
         self.assertEqual(kwargs["session_uuid"], CHAT_ID)
         self.assertIsNone(kwargs["channel_id"])
-        # 住人付きtalkはヘッダー一切なし（本文そのまま）
+        # 固定割り当てと住人が一致するtalkはヘッダーなし（本文そのまま）
         self.assertEqual(args[0], "やあ")
         # subtitle表示にヘッダーは混ざらない
         user_subs = [
@@ -207,6 +221,20 @@ class SpaceTalkIntegrationTest(unittest.TestCase):
             patch.object(main.broker, "broadcast", new=AsyncMock()),
             patch.object(main.broker, "enqueue_chunks", new=AsyncMock()) as m_enq,
             patch.object(main.tts, "valid_preset_ids", return_value={"muse", "muse-male-low", "zundamon"}),
+            patch.object(
+                main,
+                "_residents_snapshot",
+                return_value={
+                    "chats": [
+                        {
+                            "chat_id": CHAT_ID,
+                            "mode": "fixed",
+                            "preset": "muse-male-low",
+                            "role": "makun",
+                        }
+                    ]
+                },
+            ),
         ):
             r = self.client.post(
                 "/api/talk",
@@ -216,6 +244,54 @@ class SpaceTalkIntegrationTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(m_enq.call_args.kwargs["preset_id"], "muse-male-low")
         self.assertEqual(m_send.call_args.args[0], "やあ")
+
+    def test_unassigned_shared_chat_gets_resident_header(self):
+        # MuseCity雑談のような未登録・共有チャットでは、受け側が住人を
+        # 判断できるよう最小限の resident 行だけを付ける。
+        zatsudan_id = "a643da77-443d-4f59-a610-ba40025df5b5"
+        ch = ChannelConfig(
+            id=zatsudan_id, label=zatsudan_id, session_uuid=zatsudan_id, tts_mode="full"
+        )
+        reply = MuseReply(ok=True, timed_out=False, text="はい")
+        with (
+            patch.object(
+                main.muse, "send_message", new=AsyncMock(return_value=(ch, reply))
+            ) as m_send,
+            patch.object(main.broker, "broadcast", new=AsyncMock()),
+            patch.object(main.broker, "enqueue_chunks", new=AsyncMock()),
+            patch.object(
+                main.tts,
+                "valid_preset_ids",
+                return_value={"muse", "muse-male-low", "zundamon"},
+            ),
+            patch.object(
+                main,
+                "_residents_snapshot",
+                return_value={
+                    "chats": [
+                        {
+                            "chat_id": zatsudan_id,
+                            "mode": "unassigned",
+                            "preset": None,
+                            "role": None,
+                        }
+                    ]
+                },
+            ),
+        ):
+            r = self.client.post(
+                "/api/talk",
+                headers=_space_headers(),
+                json={
+                    "text": "やあ",
+                    "chat_id": zatsudan_id,
+                    "origin": "musecity",
+                    "resident_id": "opeko",
+                    "turn_id": "space-talk-zatsudan-resident",
+                },
+            )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(m_send.call_args.args[0], "[musecity resident=opeko]\nやあ")
 
     def test_no_resident_keeps_app_setting(self):
         self.assertIsNone(main._resident_preset_id(None))

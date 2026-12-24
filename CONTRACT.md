@@ -127,9 +127,10 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る
   phone側は config の `allow_phone_talk` が無効だと403（`space_token` 経由も同じ）。
   `chat_id`（UUID形式、不正は400）を指定すると channel表を引かず、その
   セッションへ直接送る。`channel` との同時指定は400。`origin` / `resident_id`
-  は `^[a-z0-9][a-z0-9_-]{0,31}$` のみ（不正は400）で、指定時は本文先頭に
-  `[musecity origin=... chat_id=... resident=...]` の機械ヘッダー行が付く
-  （subtitle表示には含めない）。応答の `tags` は返事チャンクの表情タグid列
+  は `^[a-z0-9][a-z0-9_-]{0,31}$` のみ（不正は400）。既知の住人指定時は
+  原則として本文だけを送るが、未登録・共有チャット（MuseCity雑談）や固定
+  割り当てと違う住人の場合は、受け側がロールと声を判断できるよう本文先頭に
+  `[musecity resident=...]` の最小行だけを付ける（subtitle表示には含めない）。応答の `tags` は返事チャンクの表情タグid列
   （順序どおり、連続重複は畳む）、`chat_id` は指定時のみエコー。
   `turn_id` 重複は `{ok, deduped:true}`。
 - `GET /api/voice` → `{current, presets:[{id,label,role?,engine?,speaker_id?,credit?}], role}`。
