@@ -491,6 +491,7 @@ def build_utterances(
     default_pose: str | None = None,
     extra_motion_ids=None,
     extra_expression_ids=None,
+    max_chars: int = 42,
 ) -> tuple[str, list[UtteranceChunk]]:
     display_lines: list[str] = []
     chunks: list[UtteranceChunk] = []
@@ -534,7 +535,7 @@ def build_utterances(
             )
             if not speech_body:
                 continue
-            sentences = _split_sentences(speech_body)
+            sentences = _split_sentences(speech_body, max_chars=max_chars)
             if is_first_chunk and sentences and tts_mode != "summary":
                 sentences = _shorten_first_sentences(sentences)
                 is_first_chunk = False

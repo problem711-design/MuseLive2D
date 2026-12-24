@@ -800,7 +800,10 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
     broker.thinking_count += 1
     try:
         ch, reply = await muse.send_message(
-            muse_text, channel_id=req.channel, session_uuid=chat_id
+            muse_text, channel_id=req.channel, session_uuid=chat_id,
+            # 住人付きtalkは待たない。声と先出しはエージェント側が
+            # speak.py分割送信で担い、スペースは/api/recentで拾う。
+            wait=not resident_preset_id,
         )
     finally:
         broker.thinking_count -= 1
@@ -827,11 +830,15 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
         await broker.broadcast("status", {"state": "idle"})
         raise HTTPException(status_code=502, detail=reply.error or "Muse error")
 
+    if resident_preset_id:
+        await broker.broadcast("status", {"state": "thinking"})
+        result = {"ok": True, "accepted": True, "cursor": broker._sse_seq}
+        if chat_id:
+            result["chat_id"] = chat_id
+        return result
     display_text, chunks = build_utterances(
         reply.text,
-        # 住人付きtalk（MuseCity）は要約読み上げ（各行の先頭文のみ）。
-        # 全文読み上げは長い返事で音声が揺れるため。
-        tts_mode="summary" if resident_preset_id else ch.tts_mode,
+        tts_mode=ch.tts_mode,
         extra_motion_ids=avatar_store.declared_motion_ids(),
         extra_expression_ids=avatar_store.declared_expression_ids(),
     )
@@ -1804,6 +1811,27 @@ async def phone_talk(req: TalkRequest, request: Request, authorization: str | No
     if not cfg.allow_phone_talk:
         raise HTTPException(status_code=403, detail="Phone talk is disabled in config")
     return await _handle_talk(req)
+
+
+@phone_app.get("/api/recent")
+async def phone_recent(request: Request, since: int = 0, authorization: str | None = Header(default=None)):
+    """MuseCityスペース用: 直近のspeakイベントをカーソル以降で返す。
+
+    ログ表示は読み上げた会話だけ（ボイスアプリ方式）。全文はチャット側。
+    """
+    _require_phone_or_space_auth(request, authorization)
+    events = []
+    for event_id, ts, event, data, phone_data in broker._recent_sse_events:
+        if event_id <= since or event != "speak":
+            continue
+        events.append({
+            "id": event_id,
+            "text": data.get("text"),
+            "expression": data.get("expression"),
+            "preset": data.get("preset"),
+            "chat_id": data.get("chat_id"),
+        })
+    return {"ok": True, "cursor": broker._sse_seq, "events": events}
 
 
 @phone_app.post("/api/stop")

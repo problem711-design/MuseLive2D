@@ -76,6 +76,7 @@ class MuseClient:
         user_text: str,
         channel_id: str | None = None,
         session_uuid: str | None = None,
+        wait: bool = True,
     ) -> tuple[ChannelConfig, MuseReply]:
         if session_uuid:
             # chat_id直指定（MuseCityスペース経由）。channel表を引かず、
@@ -101,7 +102,7 @@ class MuseClient:
             # 長文が届かない。stdin経由で渡し、WSL側で引数化する。
             # wsl.exe経由ではbash -cの位置パラメータがずれるため、
             # wait秒とsession-idは検証済みの値を直接埋め込む。
-            wait_sec = max(1, min(600, int(self.cfg.muse_wait_sec)))
+            wait_sec = max(1, min(600, int(self.cfg.muse_wait_sec))) if wait else 0
             session_uuid = ch.session_uuid.strip()
             if not all(c in "0123456789abcdefABCDEF-" for c in session_uuid):
                 return ch, MuseReply(ok=False, timed_out=False, text="", error="session_uuidの形式が不正です")
@@ -112,7 +113,11 @@ class MuseClient:
                 "--",
                 "bash",
                 "-c",
-                f'exec musegadget send-user-msg --wait {wait_sec} --session-id {session_uuid} "$(cat)"',
+                (
+                    f'exec musegadget send-user-msg --wait {wait_sec} --session-id {session_uuid} "$(cat)"'
+                    if wait else
+                    f'exec musegadget send-user-msg --session-id {session_uuid} "$(cat)"'
+                ),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
