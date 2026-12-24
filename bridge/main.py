@@ -788,9 +788,10 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
     )
     musecity_header = _musecity_header(req, chat_id)
     if resident_preset_id:
-        # 住人付きtalkは住人がロールと声を決めるため、voice-role行は
-        # 冗長でログのトークンを食うだけなので付けない。
-        muse_text = f"{musecity_header}\n{text}"
+        # 住人付きtalkはヘッダーを一切付けない。住人がロールと声を
+        # ブリッジ側で決めるため、ログにも画面にも機械行を残さない。
+        # エージェント側はgadget経由メッセージでミラー音声を止める。
+        muse_text = text
     else:
         muse_text = f"[voice-role: {role['id']} v{role['version']}{preset_token}]\n{text}"
         if musecity_header:
