@@ -867,13 +867,40 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
         if musecity_header:
             # スペース経由の印。subtitle表示には含めない（textのまま）。
             muse_text = f"{musecity_header}\n{muse_text}"
+    if resident_preset_id:
+        # 住人付きtalkはスペースへ即acceptedを返すが、裏では返事完了まで
+        # 待機を保持する。待たずに切ると公式アプリへプッシュ通知が発火し、
+        # 街の会話のたびに通知音で声が中断するため（ボイスアプリの同期
+        # 送信では発火しないことを実機確認済み）。声と先出しはエージェント
+        # 側がspeak.py分割送信で担い、スペースは/api/recentで拾う。
+        async def _resident_wait() -> None:
+            broker.thinking_count += 1
+            try:
+                _ch, reply = await muse.send_message(
+                    muse_text, channel_id=req.channel, session_uuid=chat_id,
+                    wait=True,
+                )
+                if not reply.ok and not reply.timed_out:
+                    await broker.broadcast(
+                        "error", {"message": f"Muse通信エラー: {reply.error}"}
+                    )
+            except Exception as e:  # 待機側の失敗で街を止めない
+                print(f"[talk] resident wait failed: {e}")
+            finally:
+                broker.thinking_count -= 1
+                jiritsu.note_user_activity(time.monotonic())
+
+        asyncio.create_task(_resident_wait())
+        await broker.broadcast("status", {"state": "thinking"})
+        result = {"ok": True, "accepted": True, "cursor": broker._sse_seq}
+        if chat_id:
+            result["chat_id"] = chat_id
+        return result
     broker.thinking_count += 1
     try:
         ch, reply = await muse.send_message(
             muse_text, channel_id=req.channel, session_uuid=chat_id,
-            # 住人付きtalkは待たない。声と先出しはエージェント側が
-            # speak.py分割送信で担い、スペースは/api/recentで拾う。
-            wait=not resident_preset_id,
+            wait=True,
         )
     finally:
         broker.thinking_count -= 1
@@ -900,12 +927,6 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
         await broker.broadcast("status", {"state": "idle"})
         raise HTTPException(status_code=502, detail=reply.error or "Muse error")
 
-    if resident_preset_id:
-        await broker.broadcast("status", {"state": "thinking"})
-        result = {"ok": True, "accepted": True, "cursor": broker._sse_seq}
-        if chat_id:
-            result["chat_id"] = chat_id
-        return result
     display_text, chunks = build_utterances(
         reply.text,
         tts_mode=ch.tts_mode,
