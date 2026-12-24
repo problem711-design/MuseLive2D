@@ -121,7 +121,7 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る
 
 主なリクエスト/レスポンス:
 
-- `POST /api/speak`（muse）: `{text, turn_id?, expression?, motion?, handL?, handR?, pose?, chat_id?, chat_name?}`。`chat_id` を正本 `chat_residents.json` と完全一致で解決する（`chat_name` フォールバック無し）。`mode:"fixed"` は対応表の声（と任意のアバター）・`mode:"selected"` は選択中の声で発話し、グローバルな選択中プリセット・`avatar_state.json` は変更しない。`chat_id` 未指定・不正形式・未知（`unassigned` として遅延登録）・`invalid_preset` の場合は発話・字幕・`seen_turn` 記録をすべて抑止し、HTTP 200 `{ok:false, spoken:false, reason, chat_id, registered, message}` を返す。成功時は `{ok, chunks, preset}`、`turn_id` 重複は `{ok, deduped:true}`。
+- `POST /api/speak`（muse）: `{text, turn_id?, expression?, motion?, handL?, handR?, pose?, chat_id?, chat_name?, resident_id?}`。`resident_id` が既知の住人なら対応表より優先してその住人の声で解決し、未登録チャットでも発話できる（MuseCity雑談用）。それ以外は `chat_id` を正本 `chat_residents.json` と完全一致で解決する（`chat_name` フォールバック無し）。`mode:"fixed"` は対応表の声（と任意のアバター）・`mode:"selected"` は選択中の声で発話し、グローバルな選択中プリセット・`avatar_state.json` は変更しない。`chat_id` 未指定・不正形式・未知（`unassigned` として遅延登録）・`invalid_preset` の場合は発話・字幕・`seen_turn` 記録をすべて抑止し、HTTP 200 `{ok:false, spoken:false, reason, chat_id, registered, message}` を返す。成功時は `{ok, chunks, preset}`、`turn_id` 重複は `{ok, deduped:true}`。
 - `POST /api/talk`（local/phone）: `{text, channel?, turn_id?, chat_id?, origin?,
   resident_id?}` → `{ok, chunks, reply, tags, chat_id?}`。
   phone側は config の `allow_phone_talk` が無効だと403（`space_token` 経由も同じ）。
@@ -141,9 +141,9 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る
   声の解決とチャンク分割だけを行う。解決失敗時は `/api/speak` と同じく HTTP 200 `{ok:false, spoken:false, reason, ...}`。成功応答 `{ok, chat_id, mode, role, preset, engine, avatar, display_text,
   chunks:[{display_text,speech_text,expression,motion,handL,handR,pose}]}`。
   外部生成（VM側合成）用。`turn_id` 重複排除は行わない。
-- `POST /api/speak-audio`（museのみ）: `{turn_id?, chat_id?, chat_name?, subtitle_text?, preset?, avatar?, chunks:[{display_text,
+- `POST /api/speak-audio`（museのみ）: `{turn_id?, chat_id?, chat_name?, resident_id?, subtitle_text?, preset?, avatar?, chunks:[{display_text,
   speech_text, wav_base64, expression?, motion?, handL?, handR?, pose?}]}`。
-  `chat_id` による対応表解決を必須とし、`mode:"fixed"` の場合はリクエストの `preset`/`avatar` を無視して対応表の値を使う（すり抜け防止）。`mode:"selected"` では有効な `req.preset` があれば尊重し、省略時は選択中の声。外部生成済みWAV（チャンクごと0.1〜60秒・10MBまで、合計32MBまで、最大24チャンク）を再生キューへ入れる。再生速度は等倍固定（生成側で速度・感情を付ける）。応答 `{ok, chunks, preset}`、`turn_id` 重複は `{ok, deduped:true}`。
+  `chat_id` による対応表解決を必須とし、既知の `resident_id` 指定時は対応表より優先してその住人の声を使う。`mode:"fixed"` の場合はリクエストの `preset`/`avatar` を無視して対応表の値を使う（すり抜け防止）。`mode:"selected"` では有効な `req.preset` があれば尊重し、省略時は選択中の声。外部生成済みWAV（チャンクごと0.1〜60秒・10MBまで、合計32MBまで、最大24チャンク）を再生キューへ入れる。再生速度は等倍固定（生成側で速度・感情を付ける）。応答 `{ok, chunks, preset}`、`turn_id` 重複は `{ok, deduped:true}`。
 - `GET /api/chats`（local/muse/phone）: `{schema_version:1, unassigned_count, chats:[{chat_id, name, mode, preset, avatar, role, assignment_source, name_source, preset_valid, created_at, updated_at, last_seen_at, last_blocked_at, blocked_count}]}`。
 - `POST /api/chats/sync`（muse）: `{chats:[{chat_id, name?, mode?, preset?, avatar?, role?}]}` → 1件ごとに競合判定（`assignment_source=="app"` / `name_source=="app"` は保護し、`"muse"`/`"migrated"`/`"auto"` は更新可）を行い、`{ok, summary, results, unassigned_count}` を返す。変更時は `chat_residents_changed` 配信。
 - `PUT /api/chats/{chat_id}`（local/muse/phone）: `{name?, mode?, preset?, avatar?, role?}`。local/phone は `source="app"`（常に優先）、muse は `source="muse"`（アプリ設定済み項目は保護）。応答は `GET /api/chats` と同じ一覧スナップショット `{schema_version, unassigned_count, chats:[...]}`。変更時は `chat_residents_changed` 配信。

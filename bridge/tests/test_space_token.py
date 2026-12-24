@@ -24,6 +24,10 @@ def _phone_headers():
     return {"Authorization": f"Bearer {main.sec.phone_token}"}
 
 
+def _muse_headers():
+    return {"Authorization": f"Bearer {main.sec.muse_token}"}
+
+
 class SpaceTokenScopeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -221,6 +225,80 @@ class SpaceTalkIntegrationTest(unittest.TestCase):
         r, m_send, _ = self._talk({"text": "やあ", "chat_id": "bogus"})
         self.assertEqual(r.status_code, 400)
         m_send.assert_not_called()
+
+
+class ResidentSpeakOverrideTest(unittest.TestCase):
+    """未登録の雑談チャットでも resident_id 指定で住人の声になること。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.client = TestClient(main.muse_app)
+
+    def setUp(self):
+        main.broker.recent_turns.clear()
+
+    def test_prepare_and_audio_accept_resident_for_unassigned_chat(self):
+        import base64
+        import io
+        import wave
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes(b"\x00\x00" * 3200)
+        wav_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        unassigned_chat = "a643da77-443d-4f59-a610-ba40025df5b5"
+
+        with (
+            patch.object(
+                main.tts,
+                "valid_preset_ids",
+                return_value={"muse", "muse-male-low", "zundamon"},
+            ),
+            patch.object(main.broker, "broadcast", new=AsyncMock()),
+            patch.object(
+                main.broker, "enqueue_audio_chunks", new=AsyncMock()
+            ) as m_enq,
+        ):
+            prepared = self.client.post(
+                "/api/speak/prepare",
+                headers=_muse_headers(),
+                json={
+                    "text": "やあ",
+                    "chat_id": unassigned_chat,
+                    "resident_id": "makun",
+                    "turn_id": "resident-prepare-1",
+                },
+            )
+            self.assertEqual(prepared.status_code, 200)
+            self.assertTrue(prepared.json()["ok"])
+            self.assertEqual(prepared.json()["mode"], "resident")
+            self.assertEqual(prepared.json()["preset"], "muse-male-low")
+            self.assertEqual(prepared.json()["role"], "makun")
+
+            audio = self.client.post(
+                "/api/speak-audio",
+                headers=_muse_headers(),
+                json={
+                    "chat_id": unassigned_chat,
+                    "resident_id": "opeko",
+                    "preset": "zundamon",
+                    "turn_id": "resident-audio-1",
+                    "chunks": [
+                        {
+                            "display_text": "やあ",
+                            "speech_text": "やあ",
+                            "wav_base64": wav_b64,
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(audio.status_code, 200)
+            self.assertTrue(audio.json()["ok"])
+            self.assertEqual(audio.json()["preset"], "muse")
+            self.assertEqual(m_enq.await_args.args[1], "muse")
 
 
 if __name__ == "__main__":

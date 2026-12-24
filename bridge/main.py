@@ -169,6 +169,9 @@ class SpeakAudioRequest(BaseModel):
     turn_id: str | None = None
     chat_id: str | None = None
     chat_name: str | None = None
+    # MuseCity住人指定。prepareと同じ住人を音声投入時にも渡し、
+    # 未登録の雑談チャットでも話しかけた住人の声で解決する。
+    resident_id: str | None = None
     # 字幕の上書き。省略時はチャンク表示文の連結、空文字なら字幕を出さない
     # （チャンクごとに分割投入する時の2件目以降用）
     subtitle_text: str | None = None
