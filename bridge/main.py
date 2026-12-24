@@ -829,7 +829,9 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
 
     display_text, chunks = build_utterances(
         reply.text,
-        tts_mode=ch.tts_mode,
+        # 住人付きtalk（MuseCity）は要約読み上げ（各行の先頭文のみ）。
+        # 全文読み上げは長い返事で音声が揺れるため。
+        tts_mode="summary" if resident_preset_id else ch.tts_mode,
         extra_motion_ids=avatar_store.declared_motion_ids(),
         extra_expression_ids=avatar_store.declared_expression_ids(),
     )
