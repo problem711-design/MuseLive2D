@@ -88,6 +88,9 @@ class SpeakRequest(BaseModel):
     # 発信元チャット（会話ごとの声紐付け用。省略時は選択中の声）
     chat_id: str | None = None
     chat_name: str | None = None
+    # MuseCity住人指定。雑談話題のようにチャット固定でなく、
+    # 話しかけた住人の声・ロールで喋る場合に使う（対応表より優先）。
+    resident_id: str | None = None
 
 
 class RouteRequest(BaseModel):
@@ -1226,8 +1229,12 @@ async def _broadcast_chat_residents_changed() -> dict[str, Any]:
 
 
 async def _resolve_speak_resident(
-    chat_id: str | None, chat_name: str | None
+    chat_id: str | None, chat_name: str | None, resident_id: str | None = None
 ) -> dict[str, Any]:
+    resident_preset = _resident_preset_id(resident_id)
+    if resident_preset:
+        return {"ok": True, "chat_id": chat_id, "mode": "resident",
+                "preset": resident_preset, "avatar": None, "role": resident_id}
     async with _chat_residents_lock:
         res = await asyncio.to_thread(
             residents.resolve_for_speak,
@@ -1381,7 +1388,7 @@ async def muse_speak(req: SpeakRequest, request: Request, authorization: str | N
         raise HTTPException(status_code=400, detail="Empty text")
 
     # seen_turn / subtitle / jiritsu より前に対応表解決・ブロック判定を行う
-    resolved = await _resolve_speak_resident(req.chat_id, req.chat_name)
+    resolved = await _resolve_speak_resident(req.chat_id, req.chat_name, req.resident_id)
     if not resolved.get("ok"):
         return resolved
 
@@ -1426,7 +1433,7 @@ async def muse_speak_prepare(req: SpeakRequest, request: Request, authorization:
     text = req.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Empty text")
-    resolved = await _resolve_speak_resident(req.chat_id, req.chat_name)
+    resolved = await _resolve_speak_resident(req.chat_id, req.chat_name, req.resident_id)
     if not resolved.get("ok"):
         return resolved
 
@@ -1476,7 +1483,7 @@ async def muse_speak_audio(req: SpeakAudioRequest, request: Request, authorizati
         return {"ok": True, "deduped": True}
     if not req.chunks or len(req.chunks) > MAX_TTS_QUEUE_SIZE:
         raise HTTPException(status_code=400, detail="chunks must be 1-24")
-    resolved = await _resolve_speak_resident(req.chat_id, req.chat_name)
+    resolved = await _resolve_speak_resident(req.chat_id, req.chat_name, req.resident_id)
     if not resolved.get("ok"):
         return resolved
 
