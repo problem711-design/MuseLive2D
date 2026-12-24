@@ -199,6 +199,29 @@ class SpaceTalkIntegrationTest(unittest.TestCase):
         self.assertEqual(r2.json(), {"ok": True, "deduped": True})
         m_send2.assert_not_called()
 
+    def test_resident_voice_overrides_app_setting(self):
+        # 住人付きtalkはアプリの現在設定でなく住人の声が正本
+        ch = ChannelConfig(id=CHAT_ID, label=CHAT_ID, session_uuid=CHAT_ID, tts_mode="full")
+        reply = MuseReply(ok=True, timed_out=False, text="おう")
+        with (
+            patch.object(main.muse, "send_message", new=AsyncMock(return_value=(ch, reply))) as m_send,
+            patch.object(main.broker, "broadcast", new=AsyncMock()),
+            patch.object(main.broker, "enqueue_chunks", new=AsyncMock()) as m_enq,
+            patch.object(main.tts, "valid_preset_ids", return_value={"muse", "muse-male-low", "zundamon"}),
+        ):
+            r = self.client.post(
+                "/api/talk",
+                headers=_space_headers(),
+                json={"text": "やあ", "chat_id": CHAT_ID, "origin": "musecity", "resident_id": "makun", "turn_id": "space-talk-resident-voice"},
+            )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(m_enq.call_args.kwargs["preset_id"], "muse-male-low")
+        self.assertIn("preset=muse-male-low", m_send.call_args.args[0].splitlines()[1])
+
+    def test_no_resident_keeps_app_setting(self):
+        self.assertIsNone(main._resident_preset_id(None))
+        self.assertIsNone(main._resident_preset_id("unknown-resident"))
+
     def test_invalid_chat_id_via_api_400(self):
         r, m_send, _ = self._talk({"text": "やあ", "chat_id": "bogus"})
         self.assertEqual(r.status_code, 400)

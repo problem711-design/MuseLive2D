@@ -685,6 +685,24 @@ CHAT_ID_RE = re.compile(
 # 改行・空白・括弧等を一切許さない（行注入防止）。
 TALK_IDENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
+# MuseCity住人→ボイスプリセット。スペース経由（resident_id付き）のtalkでは
+# アプリ側の現在設定ではなく住人の声を正本にする。アプリのテキスト入力欄
+# からの送信（resident_id無し）だけがアプリ設定に従う。
+RESIDENT_PRESETS = {
+    "makun": "muse-male-low",
+    "opeko": "muse",
+    "haru": "muse",
+    "zundamon": "zundamon",
+}
+
+
+def _resident_preset_id(resident_id: str | None) -> str | None:
+    """住人に対応する登録済みプリセットid。未対応・未登録ならNone。"""
+    preset_id = RESIDENT_PRESETS.get(resident_id or "")
+    if preset_id and preset_id in tts.valid_preset_ids():
+        return preset_id
+    return None
+
 
 def _validate_talk_target(req: TalkRequest) -> str | None:
     """chat_id / origin / resident_id を検証し、正規化したchat_idを返す。
@@ -761,10 +779,12 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
     # 変わるため（ロールはボイス別・全チャット共通。README参照）。
     # 表示用subtitleには含めない。preset idはconfig由来で未検証の
     # 可能性があるため、形式に合う場合だけ添える（行注入防止）。
-    role = current_role(cfg.voice_presets, tts.current_preset_id)
+    resident_preset_id = _resident_preset_id(req.resident_id)
+    effective_preset_id = resident_preset_id or tts.current_preset_id
+    role = current_role(cfg.voice_presets, effective_preset_id)
     preset_token = (
-        f" preset={tts.current_preset_id}"
-        if VOICE_ID_RE.fullmatch(tts.current_preset_id or "")
+        f" preset={effective_preset_id}"
+        if VOICE_ID_RE.fullmatch(effective_preset_id or "")
         else ""
     )
     muse_text = f"[voice-role: {role['id']} v{role['version']}{preset_token}]\n{text}"
@@ -821,7 +841,7 @@ async def _handle_talk(req: TalkRequest, *, jiritsu_fire: bool = False) -> dict[
             result["chat_id"] = chat_id
         return result
 
-    await broker.enqueue_chunks(chunks)
+    await broker.enqueue_chunks(chunks, preset_id=resident_preset_id)
     result = {"ok": True, "chunks": len(chunks), "reply": display_text, "tags": tags}
     if chat_id:
         result["chat_id"] = chat_id
