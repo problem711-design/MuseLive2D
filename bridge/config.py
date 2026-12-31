@@ -262,7 +262,8 @@ class BridgeSecrets:
     # GET /api/health・GET /api/chats・POST /api/talk のみ通る。
     space_token: str = ""
     # シロ（課長側Muse）専用の用途限定トークン。muse面の
-    # POST /api/speak/prepare・POST /api/speak-audio のみ通る。
+    # POST /api/speak/prepare・POST /api/speak-audio・
+    # POST /api/chats/sync（role=shiroエントリのみ）のみ通る。
     peer_token: str = ""
 
 

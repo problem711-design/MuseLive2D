@@ -281,6 +281,40 @@ class PeerTokenTest(unittest.TestCase):
         self.assertEqual(entry["role"], "makun")
         self.assertEqual(entry["name"], "開発")
 
+    def test_peer_sync_cannot_claim_unassigned_chat(self):
+        # 役割未設定の既存登録（社長側の割当待ち）は引き取れない
+        self.store._data["chats"][UNKNOWN_CHAT] = {
+            "chat_id": UNKNOWN_CHAT,
+            "name": "割当待ち",
+            "mode": "unassigned",
+            "preset": None,
+            "avatar": None,
+            "role": None,
+        }
+        r = self._sync(
+            [
+                {
+                    "chat_id": UNKNOWN_CHAT,
+                    "name": "引き取り",
+                    "mode": "fixed",
+                    "preset": "muse",
+                    "role": "shiro",
+                }
+            ]
+        )
+        self.assertEqual(r.status_code, 403)
+        self.assertIsNone(self.store.peek_chat(UNKNOWN_CHAT)["role"])
+
+    def test_peer_resident_audio_ignores_request_preset(self):
+        # resident_id単独でもリクエスト側presetは無視され対応表で強制される
+        r, m_enq = self._audio(
+            {"resident_id": "shiro", "preset": "muse-male-low", "turn_id": "peer-res-1"}
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["preset"], "muse")
+        self.assertEqual(m_enq.call_args.args[1], "muse")
+        self.assertIsNone(m_enq.call_args.args[2])
+
     def test_peer_sync_keeps_entries_not_in_payload(self):
         r = self._sync(
             [

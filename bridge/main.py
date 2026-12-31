@@ -1699,8 +1699,9 @@ async def muse_speak_audio(req: SpeakAudioRequest, request: Request, authorizati
         ))
     if broker.seen_turn(req.turn_id):
         return {"ok": True, "deduped": True}
-    if resolved["mode"] == "fixed":
-        # 固定住人はリクエスト側の preset/avatar を無視し対応表で強制上書きする
+    if resolved["mode"] in ("fixed", "resident") or auth_kind == "peer":
+        # 固定住人・住人指定・peer経由はリクエスト側の preset/avatar を
+        # 無視し対応表で強制上書きする（声名義のすり替え防止）
         preset_id = resolved["preset"]
         avatar_id = resolved.get("avatar")
     else:

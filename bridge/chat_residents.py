@@ -1006,10 +1006,10 @@ class ChatResidentStore:
                         )
                     cid = validate_chat_id(item.get("chat_id"))
                     existing = self._data["chats"].get(cid)
-                    if existing is not None and existing.get("role") not in (
-                        None,
-                        restrict_role,
-                    ):
+                    # 役割未設定（None）の既存登録も引き取らせない。
+                    # 未設定は社長側の新規チャットが割当待ちの状態であり、
+                    # 課長側チャットは表に無い状態から新規登録される。
+                    if existing is not None and existing.get("role") != restrict_role:
                         raise PermissionError(
                             "peer sync may not overwrite another role's chat"
                         )
