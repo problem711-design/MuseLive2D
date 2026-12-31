@@ -358,6 +358,18 @@ class ChatResidentStore:
             self._data = {"schema_version": 1, "chats": chats, "roles": {}}
             self._save_locked()
 
+    def peek_chat(self, chat_id: Any) -> dict[str, Any] | None:
+        """副作用なしでチャット割り当てを引く（未登録ならNone）。
+
+        resolve_for_speak と違い、未登録チャットの自動登録や
+        last_seen_at 更新をしない。peer_token の範囲判定用。
+        """
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            return None
+        with self._lock:
+            entry = self._data["chats"].get(chat_id.strip())
+            return dict(entry) if entry is not None else None
+
     def resolve_for_speak(
         self,
         chat_id: Any,
@@ -960,7 +972,18 @@ class ChatResidentStore:
         items: list[dict[str, Any]],
         *,
         valid_presets: set[str] | None = None,
+        restrict_role: str | None = None,
     ) -> dict[str, Any]:
+        """チャット一覧sync（upsertのみ。含まれない既存登録は消さない）。
+
+        restrict_role 指定時（peer_token経由）は、そのロールのエントリだけを
+        受け付ける。全件を先に検証し、他ロールエントリの混入・他ロール既存
+        登録の上書きは PermissionError で全体を拒否する（部分適用なし）。
+        適用中のエラーも全体をロールバックして ValueError にする。
+        メタデータ（scope/is_default/expose_to_space等）は peer 経由では
+        受け付けず、name/mode/preset/avatar/role だけを反映する
+        （is_default の他エントリ解除など sync 外への副作用を防ぐ）。
+        """
         summary = {
             "created": 0,
             "updated": 0,
@@ -973,9 +996,33 @@ class ChatResidentStore:
         any_changed = False
 
         with self._lock:
+            backup: dict[str, Any] | None = None
+            if restrict_role is not None:
+                # 全件検証を先に行う（1件でも範囲外なら何も適用しない）
+                for item in items:
+                    if item.get("role") != restrict_role:
+                        raise PermissionError(
+                            f"peer sync may only register role={restrict_role}"
+                        )
+                    cid = validate_chat_id(item.get("chat_id"))
+                    existing = self._data["chats"].get(cid)
+                    if existing is not None and existing.get("role") not in (
+                        None,
+                        restrict_role,
+                    ):
+                        raise PermissionError(
+                            "peer sync may not overwrite another role's chat"
+                        )
+                backup = copy.deepcopy(self._data)
             for item in items:
                 raw_cid = item.get("chat_id")
                 patch = {k: v for k, v in item.items() if k != "chat_id"}
+                if restrict_role is not None:
+                    patch = {
+                        k: v
+                        for k, v in patch.items()
+                        if k in ("name", "mode", "preset", "avatar", "role")
+                    }
                 try:
                     res = self._upsert_locked(
                         raw_cid,  # type: ignore[arg-type]
@@ -1003,6 +1050,15 @@ class ChatResidentStore:
                             "reason": str(e),
                         }
                     )
+            if backup is not None and summary["error"]:
+                # peer経由は全体をロールバックし、部分適用を残さない
+                self._data = backup
+                reasons = [
+                    r["reason"] for r in results if r["action"] == "error"
+                ]
+                raise ValueError(
+                    "peer sync rejected: " + ", ".join(str(r) for r in reasons)
+                )
             if any_changed:
                 self._save_locked()
             unassigned_count = sum(

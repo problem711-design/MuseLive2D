@@ -153,12 +153,12 @@
    {
     "method": "POST",
     "path": "/api/speak-audio",
-    "auth": "muse_token"
+    "auth": "muse_or_peer_token"
    },
    {
     "method": "POST",
     "path": "/api/speak/prepare",
-    "auth": "muse_token"
+    "auth": "muse_or_peer_token"
    },
    {
     "method": "GET",
@@ -168,7 +168,7 @@
    {
     "method": "POST",
     "path": "/api/chats/sync",
-    "auth": "muse_token"
+    "auth": "muse_or_peer_token"
    },
    {
     "method": "PUT",
@@ -660,7 +660,8 @@
   "muse_token": "Muse VM専用。localhostまたはTailscale IP（allowed_muse_ips設定時はその範囲）",
   "phone_token": "Android専用。Bearerヘッダ、または一部GETで?token=クエリ",
   "avatar_cookie": "phone_tokenから派生した用途限定Cookie（muse_avatar_session）。生トークンは入れない。WebViewサブリソース用にGET系のみ許可し、POSTは不可",
-  "space_token": "MuseCityスペース専用の用途限定トークン。phone面のGET /api/health・GET /api/chats・POST /api/talkのみ通る（Bearer）。他のphone面ルートでは401"
+  "space_token": "MuseCityスペース専用の用途限定トークン。phone面のGET /api/health・GET /api/chats・POST /api/talkのみ通る（Bearer）。他のphone面ルートでは401",
+  "peer_token": "シロ（課長側Muse）専用の用途限定トークン。muse面のPOST /api/speak/prepare・POST /api/speak-audio・POST /api/chats/syncのみ通る（Bearer、allowed_peer_ips設定時はその範囲）。発話範囲はrole=\"shiro\"かつmode=\"fixed\"のチャット、またはresident_id=\"shiro\"のみ。それ以外は403、他のmuse面ルートでは401。未登録チャットは発話時に自動登録されず、peer経由のchats/syncでrole=\"shiro\"のエントリのみ登録・更新できる（他ロール混入・他ロール既存の上書きは全体403、部分適用なし、sync外の既存登録は削除・変更なし）"
  },
  "phone_native_calls": [
   [

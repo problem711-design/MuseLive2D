@@ -702,15 +702,94 @@ def _require_phone_auth_or_cookie(request: Request, authorization: str | None, q
     raise HTTPException(status_code=401, detail="Invalid phone token")
 
 
-def _require_muse_auth(request: Request, authorization: str | None) -> None:
+def _check_muse_surface_ip(
+    request: Request, allowed_ips: list[str], allowed_label: str
+) -> None:
     ip_str = _client_ip(request)
-    if not _is_localhost(ip_str):
-        if not _is_tailscale(ip_str):
-            raise HTTPException(status_code=403, detail="Tailscale IP only")
-        if cfg.allowed_muse_ips and ip_str not in cfg.allowed_muse_ips:
-            raise HTTPException(status_code=403, detail="IP not in allowed_muse_ips")
+    if _is_localhost(ip_str):
+        return
+    if not _is_tailscale(ip_str):
+        raise HTTPException(status_code=403, detail="Tailscale IP only")
+    if allowed_ips and ip_str not in allowed_ips:
+        raise HTTPException(status_code=403, detail=f"IP not in {allowed_label}")
+
+
+def _require_muse_auth(request: Request, authorization: str | None) -> None:
+    _check_muse_surface_ip(request, cfg.allowed_muse_ips, "allowed_muse_ips")
     if not _token_ok(_bearer_token(authorization), sec.muse_token):
         raise HTTPException(status_code=401, detail="Invalid muse token")
+
+
+# peer_token（シロ用限定トークン）が喋れる住人ロール。
+PEER_ROLE = "shiro"
+
+
+def _require_muse_or_peer_auth(
+    request: Request, authorization: str | None
+) -> str:
+    """muse_tokenに加え、用途限定のpeer_tokenも通す認証。
+
+    peer_tokenが通るのはこのヘルパーを使うルートだけ
+    （POST /api/speak/prepare・POST /api/speak-audio・POST /api/chats/sync）。
+    chats/sync は role="shiro" のエントリだけに制限される（sync_chats側）。
+    他のmuse面ルートは従来どおりmuse_tokenのみで、peerでは401。
+    接続元IPの許可リストは認証種別ごとに分ける
+    （muse: allowed_muse_ips / peer: allowed_peer_ips）。
+    戻り値は認証種別（"muse" / "peer"）。
+    """
+    given = _bearer_token(authorization)
+    if _token_ok(given, sec.muse_token):
+        _check_muse_surface_ip(request, cfg.allowed_muse_ips, "allowed_muse_ips")
+        return "muse"
+    if _token_ok(given, sec.peer_token):
+        _check_muse_surface_ip(request, cfg.allowed_peer_ips, "allowed_peer_ips")
+        return "peer"
+    # 不正トークンでも従来どおりIP判定を先に返す（範囲外IPは403）
+    _check_muse_surface_ip(request, [], "allowed_muse_ips")
+    raise HTTPException(status_code=401, detail="Invalid muse token")
+
+
+def _require_peer_scope(chat_id: str | None, resident_id: str | None) -> None:
+    """peer_tokenの発話範囲をシロ担当だけに絞る。
+
+    - resident_id指定は "shiro" 以外403（他住人の声の借用防止）
+    - chat_id指定は住人表で role="shiro" かつ mode="fixed" の
+      チャットだけ許可。それ以外（他ロール・未登録・未設定・
+      selected）は403。未登録チャットを自動登録させないため、
+      解決（resolve_for_speak）より前に副作用なしで判定する。
+    - chat_idもresident_id="shiro"も無い指定は403。
+    chat_idとresident_idの両方がある場合も両方の判定を通すので、
+    片方をシロにして他方で迂回することはできない。
+    """
+    if resident_id is not None and resident_id != PEER_ROLE:
+        print(f"[speak] auth=peer denied resident_id={resident_id!r:.40}")
+        raise HTTPException(
+            status_code=403, detail="peer token may only speak as shiro"
+        )
+    if chat_id:
+        entry = residents.peek_chat(chat_id)
+        if (
+            entry is None
+            or entry.get("role") != PEER_ROLE
+            or entry.get("mode") != "fixed"
+        ):
+            print(f"[speak] auth=peer denied chat_id={chat_id!r:.60}")
+            raise HTTPException(
+                status_code=403,
+                detail="peer token may only speak in shiro chats",
+            )
+    elif resident_id != PEER_ROLE:
+        print("[speak] auth=peer denied missing chat_id/resident_id")
+        raise HTTPException(
+            status_code=403,
+            detail="peer token requires a shiro chat_id or resident_id",
+        )
+
+
+def _log_speak_auth(
+    auth_kind: str, route: str, chat_id: str | None, role: str | None
+) -> None:
+    print(f"[speak] auth={auth_kind} route={route} chat_id={chat_id} role={role}")
 
 
 CHAT_ID_RE = re.compile(
@@ -1524,8 +1603,11 @@ async def muse_speak_prepare(req: SpeakRequest, request: Request, authorization:
 
     VM側が返ったチャンクごとに音声を生成し、/api/speak-audio へ渡す。
     turn_id の重複排除は最終投入（speak-audio）側で行う。
+    peer_tokenでも通る（シロ担当チャットのみ）。
     """
-    _require_muse_auth(request, authorization)
+    auth_kind = _require_muse_or_peer_auth(request, authorization)
+    if auth_kind == "peer":
+        _require_peer_scope(req.chat_id, req.resident_id)
     if len(req.text.encode("utf-8")) > 120 * 1024:
         raise HTTPException(status_code=413, detail="Text too large")
     text = req.text.strip()
@@ -1548,6 +1630,7 @@ async def muse_speak_prepare(req: SpeakRequest, request: Request, authorization:
     )
     preset_id = resolved["preset"]
     avatar_id = resolved.get("avatar")
+    _log_speak_auth(auth_kind, "speak/prepare", resolved["chat_id"], resolved.get("role"))
     preset_entry = next((p for p in cfg.voice_presets if p.get("id") == preset_id), {})
     return {
         "ok": True,
@@ -1575,8 +1658,13 @@ async def muse_speak_prepare(req: SpeakRequest, request: Request, authorization:
 
 @muse_app.post("/api/speak-audio")
 async def muse_speak_audio(req: SpeakAudioRequest, request: Request, authorization: str | None = Header(default=None)):
-    """外部生成済み音声（チャンクごとのWAV）を受け取り再生キューへ入れる。"""
-    _require_muse_auth(request, authorization)
+    """外部生成済み音声（チャンクごとのWAV）を受け取り再生キューへ入れる。
+
+    peer_tokenでも通る（シロ担当チャットのみ）。
+    """
+    auth_kind = _require_muse_or_peer_auth(request, authorization)
+    if auth_kind == "peer":
+        _require_peer_scope(req.chat_id, req.resident_id)
     if req.turn_id and req.turn_id in broker.recent_turns:
         return {"ok": True, "deduped": True}
     if not req.chunks or len(req.chunks) > MAX_TTS_QUEUE_SIZE:
@@ -1635,6 +1723,7 @@ async def muse_speak_audio(req: SpeakAudioRequest, request: Request, authorizati
                 "text": subtitle,
             },
         )
+    _log_speak_auth(auth_kind, "speak-audio", resolved["chat_id"], resolved.get("role"))
     await broker.enqueue_audio_chunks(
         items, preset_id, avatar_id, chat_id=resolved["chat_id"]
     )
@@ -1649,7 +1738,10 @@ async def muse_list_chats(request: Request, authorization: str | None = Header(d
 
 @muse_app.post("/api/chats/sync")
 async def muse_sync_chats(req: ChatResidentSyncRequest, request: Request, authorization: str | None = Header(default=None)):
-    _require_muse_auth(request, authorization)
+    # peer_tokenでも通るが、登録・更新できるのは role="shiro" の
+    # エントリのみ（他ロール混入・他ロール既存の上書きは全体403）。
+    auth_kind = _require_muse_or_peer_auth(request, authorization)
+    print(f"[speak] auth={auth_kind} route=chats/sync chats={len(req.chats)}")
     items: list[dict[str, Any]] = []
     for item in req.chats:
         d: dict[str, Any] = {"chat_id": item.chat_id}
@@ -1662,11 +1754,18 @@ async def muse_sync_chats(req: ChatResidentSyncRequest, request: Request, author
                 d[field] = getattr(item, field)
         items.append(d)
     async with _chat_residents_lock:
-        res = await asyncio.to_thread(
-            residents.sync_chats,
-            items,
-            valid_presets=tts.valid_preset_ids(),
-        )
+        try:
+            res = await asyncio.to_thread(
+                residents.sync_chats,
+                items,
+                valid_presets=tts.valid_preset_ids(),
+                restrict_role=PEER_ROLE if auth_kind == "peer" else None,
+            )
+        except PermissionError as e:
+            print(f"[speak] auth=peer denied route=chats/sync reason={e}")
+            raise HTTPException(status_code=403, detail=str(e)) from e
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
         snap = await asyncio.to_thread(_residents_snapshot)
     changed = bool(res.pop("changed", False))
     if changed:

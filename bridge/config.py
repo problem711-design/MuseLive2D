@@ -191,6 +191,9 @@ class BridgeConfig:
     phone_lan_ip: str = ""      # 自宅Wi-Fi直結テストもしたい場合のみLAN IPを設定
     allow_phone_talk: bool = False  # 第3段階(スマホチャット)実装時に true へ切替
     allowed_muse_ips: list[str] = field(default_factory=list)
+    # peer_token（シロ用限定トークン）専用の接続元許可IP。空なら
+    # Tailscale IP判定のみ（allowed_muse_ipsと同じ流儀）。
+    allowed_peer_ips: list[str] = field(default_factory=list)
     wsl_distro: str = "Ubuntu-24.04"
     default_channel: str = "voice"
     channels: list[dict[str, str]] = field(
@@ -258,6 +261,9 @@ class BridgeSecrets:
     # MuseCityスペース専用の用途限定トークン。phone面の
     # GET /api/health・GET /api/chats・POST /api/talk のみ通る。
     space_token: str = ""
+    # シロ（課長側Muse）専用の用途限定トークン。muse面の
+    # POST /api/speak/prepare・POST /api/speak-audio のみ通る。
+    peer_token: str = ""
 
 
 def normalize_engine_fields(entry: dict[str, Any]) -> None:
@@ -424,7 +430,7 @@ def load_or_create_secrets() -> BridgeSecrets:
     raw: dict[str, str] = {}
     if SECRETS_PATH.exists():
         raw = json.loads(SECRETS_PATH.read_text(encoding="utf-8"))
-    for key in ("local_token", "muse_token", "phone_token", "space_token"):
+    for key in ("local_token", "muse_token", "phone_token", "space_token", "peer_token"):
         if not raw.get(key):
             raw[key] = secrets.token_urlsafe(32)
             changed = True
@@ -433,6 +439,7 @@ def load_or_create_secrets() -> BridgeSecrets:
         muse_token=raw["muse_token"],
         phone_token=raw["phone_token"],
         space_token=raw["space_token"],
+        peer_token=raw["peer_token"],
     )
     if changed or not SECRETS_PATH.exists():
         SECRETS_PATH.write_text(

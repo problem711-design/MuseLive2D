@@ -6,6 +6,7 @@
   "phone_lan_ip": "",
   "allow_phone_talk": true,
   "allowed_muse_ips": [],
+  "allowed_peer_ips": [],
   "wsl_distro": "Ubuntu-24.04",
   "default_channel": "voice",
   "channels": [

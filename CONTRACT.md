@@ -27,7 +27,7 @@ MuseVoiceBridge 側には同一内容のコピーを置く。
 | 面 | ポート | クライアント | 認証 |
 |---|---|---|---|
 | local | 8765 | PCビューア | localhost のみ＋`local_token`（`/api/local-auth` で配布、Host検証あり。health/wav は localhost のみでトークン不要） |
-| muse | 8766 | Muse VM | `muse_token`＋localhost/Tailscale IP（`allowed_muse_ips` 設定時はその範囲） |
+| muse | 8766 | Muse VM／シロ（課長側Muse） | `muse_token`＋localhost/Tailscale IP（`allowed_muse_ips` 設定時はその範囲）。シロは用途限定の `peer_token`（下記） |
 | phone | 8767 | Android／スマホWebView／MuseCityスペース | `phone_token`（Bearer、一部GETは `?token=` 可）。GET系の一部は派生Cookieでも可。MuseCityスペースは用途限定の `space_token`（下記） |
 
 派生Cookie `muse_avatar_session` は `phone_token` から導出した用途限定値で、
@@ -43,6 +43,21 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る
 `GET /api/recent` のルートだけ通る。`space_token` 時は公開範囲の絞り込みが入る（下記）。
 他のphone面ルートでは401。`secrets.json` に無ければ起動時に自動生成され、
 既存トークンは保持される。
+
+`peer_token` はシロ（課長側Muse）専用の用途限定トークンで、muse面の
+`POST /api/speak/prepare`・`POST /api/speak-audio`・`POST /api/chats/sync`
+のルートだけ通る。他のmuse面ルートでは401。発話範囲は住人表で
+`role="shiro"` かつ `mode="fixed"` のチャット、または
+`resident_id="shiro"` 指定だけに絞られ、それ以外（他ロール・未登録・
+未設定チャット、他住人の `resident_id`）は403。未登録チャットは
+発話時に自動登録されず、シロ側が `POST /api/chats/sync` で課長側
+チャット一覧を定期syncして登録する。peer経由のsyncで登録・更新できる
+のは `role="shiro"` のエントリのみ（name/mode/preset/avatar/roleだけ反映）。
+他ロールエントリの混入・他ロール既存登録の上書きは全体403で部分適用
+なし。syncに含まれない既存登録は削除・変更されない。接続元IPの許可リストは
+`allowed_peer_ips` で `allowed_muse_ips` と分離する（空ならTailscale IP判定のみ）。
+`secrets.json` に無ければ起動時に自動生成され、既存トークンは保持される。
+発話ログには認証種別（muse / peer）が残る。
 
 ## APIルート
 
@@ -80,10 +95,10 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る
 | メソッド | パス | 認証 |
 |---|---|---|
 | POST | `/api/speak` | muse_token |
-| POST | `/api/speak/prepare` | muse_token |
-| POST | `/api/speak-audio` | muse_token |
+| POST | `/api/speak/prepare` | muse_or_peer_token |
+| POST | `/api/speak-audio` | muse_or_peer_token |
 | GET | `/api/chats` | muse_token |
-| POST | `/api/chats/sync` | muse_token |
+| POST | `/api/chats/sync` | muse_or_peer_token |
 | GET | `/api/roles` | muse_token |
 | POST | `/api/roles/sync` | muse_token |
 | PUT | `/api/chats/{chat_id}` | muse_token |
@@ -149,17 +164,17 @@ playback_started/heartbeat）は常に `phone_token` 本体が要る
   `credit`（例 `VOICEVOX:ずんだもん`）を選択中は表示する。
   phone面では role を `{id,version,label}` に絞る（tone等は渡さない）。
   `POST /api/voice` は `{preset}` → `{ok, current, presets, role}`＋`voice_changed` 配信。
-- `POST /api/speak/prepare`（museのみ）: `/api/speak` と同じ入力で、合成・再生せず
+- `POST /api/speak/prepare`（muse面。peer_token可、範囲は上記）: `/api/speak` と同じ入力で、合成・再生せず
   声の解決とチャンク分割だけを行う。解決失敗時は `/api/speak` と同じく HTTP 200 `{ok:false, spoken:false, reason, ...}`。成功応答 `{ok, chat_id, mode, role, preset, engine, avatar, display_text,
   chunks:[{display_text,speech_text,expression,motion,handL,handR,pose}]}`。
   外部生成（VM側合成）用。`turn_id` 重複排除は行わない。
-- `POST /api/speak-audio`（museのみ）: `{turn_id?, chat_id?, chat_name?, resident_id?, subtitle_text?, preset?, avatar?, chunks:[{display_text,
+- `POST /api/speak-audio`（muse面。peer_token可、範囲は上記）: `{turn_id?, chat_id?, chat_name?, resident_id?, subtitle_text?, preset?, avatar?, chunks:[{display_text,
   speech_text, wav_base64, expression?, motion?, handL?, handR?, pose?}]}`。
   `chat_id` による対応表解決を必須とし、既知の `resident_id` 指定時は対応表より優先してその住人の声を使う。`mode:"fixed"` の場合はリクエストの `preset`/`avatar` を無視して対応表の値を使う（すり抜け防止）。`mode:"selected"` では有効な `req.preset` があれば尊重し、省略時は選択中の声。外部生成済みWAV（チャンクごと0.1〜60秒・10MBまで、合計32MBまで、最大24チャンク）を再生キューへ入れる。再生速度は等倍固定（生成側で速度・感情を付ける）。応答 `{ok, chunks, preset}`、`turn_id` 重複は `{ok, deduped:true}`。
 - `GET /api/chats`（local/muse/phone）: `{schema_version:1, unassigned_count, chats:[{chat_id, name, mode, preset, avatar, role, scope, sort_order, is_default, expose_to_space, chat_status, role_source, role_valid, assignment_source, name_source, preset_valid, created_at, updated_at, last_seen_at, last_blocked_at, blocked_count}], roles:[...]}`。住人一覧・割り当て・話題候補の正本はこの対応表。`scope` は `resident`（住人の話題）/`common`（全住人共通）、`chat_status` は `active`/`archived`/`missing`、`role_source` は `manual`/`inferred`/`none`。phone面で `space_token` の場合は公開（`expose_to_space`）かつ `active` で、有効ロールか `common` の話題だけを最小列 `{chat_id, name, role, scope, sort_order, is_default}` で返し、`roles` も active のみ最小列にする。
 - `GET /api/roles`（local/muse/phone）: `{ok, roles:[{role_id, display_name, default_voice, default_avatar, active}]}`。ロールカタログ（住人一覧）の読み取り。`space_token` 時は active のみ最小列。
 - `POST /api/roles/sync`（museのみ）: `{roles:[{role_id, display_name, default_voice?, default_avatar?, active?}], force?}`。カタログ全件を正として upsert し、載っていない既存ロールは物理削除せず `active:false` にする。空配列・active大幅減（半減未満）は `force` 無しで400。変更時は `chat_residents_changed` 配信。カタログ同期後は、カタログに無い `role` の保存を拒否する（既存の未知値は保持し `role_valid:false` で警告）。
-- `POST /api/chats/sync`（muse）: `{chats:[{chat_id, name?, mode?, preset?, avatar?, role?, scope?, sort_order?, is_default?, expose_to_space?, chat_status?, role_source?}]}`。メタデータ（scope/公開/状態等）は割り当て所有権と独立に反映されるため、名前＋`chat_status:"archived"` のsyncでアーカイブ化を流せる → 1件ごとに競合判定（`assignment_source=="app"` / `name_source=="app"` は保護し、`"muse"`/`"migrated"`/`"auto"` は更新可）を行い、`{ok, summary, results, unassigned_count}` を返す。変更時は `chat_residents_changed` 配信。
+- `POST /api/chats/sync`（muse。peer_token可、範囲は上記）: `{chats:[{chat_id, name?, mode?, preset?, avatar?, role?, scope?, sort_order?, is_default?, expose_to_space?, chat_status?, role_source?}]}`。メタデータ（scope/公開/状態等）は割り当て所有権と独立に反映されるため、名前＋`chat_status:"archived"` のsyncでアーカイブ化を流せる → 1件ごとに競合判定（`assignment_source=="app"` / `name_source=="app"` は保護し、`"muse"`/`"migrated"`/`"auto"` は更新可）を行い、`{ok, summary, results, unassigned_count}` を返す。変更時は `chat_residents_changed` 配信。
 - `PUT /api/chats/{chat_id}`（local/muse/phone）: `{name?, mode?, preset?, avatar?, role?, scope?, sort_order?, is_default?, expose_to_space?, chat_status?, role_source?}`。`expose_to_space:true` には有効なロールか `scope:"common"` が必須（カタログ同期後）。`is_default:true` は他エントリの既定を外す。local/phone は `source="app"`（常に優先）、muse は `source="muse"`（アプリ設定済み項目は保護）。応答は `GET /api/chats` と同じ一覧スナップショット `{schema_version, unassigned_count, chats:[...]}`。変更時は `chat_residents_changed` 配信。
 - `DELETE /api/chats/{chat_id}`（local/phone）: 指定エントリを削除（`phone_token` / `local_token` 必須）。応答は同じく一覧スナップショット。変更時は `chat_residents_changed` 配信。
 - `POST /api/voice/register`（museのみ）: `{id,label,wav_base64,role?}`。
